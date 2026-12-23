@@ -2,108 +2,76 @@
 import streamlit as st
 import pandas as pd
 import requests
-from datetime import datetime
+import plotly.express as px
+from datetime import datetime, timezone
 
-# =====================================
-# PAGE CONFIGURATION
-# =====================================
+# ==================================================
+# CONFIGURATION
+# ==================================================
 
 st.set_page_config(
-    page_title="Sports Analytics Hub",
-    page_icon="⚽",
+    page_title="Sports Analytics Hub V2",
+    page_icon="🏆",
     layout="wide"
 )
 
-# =====================================
-# DARK DASHBOARD DESIGN
-# =====================================
+SPORTS = {
+    "Football": "football",
+    "Basketball": "basketball",
+    "Tennis": "tennis",
+    "NHL Ice Hockey": "nhl"
+}
+
+# ==================================================
+# DESIGN
+# ==================================================
 
 st.markdown("""
 <style>
 .stApp {
-    background-color: #0b1120;
+    background: #0b1120;
     color: #ffffff;
 }
-
 section[data-testid="stSidebar"] {
-    background-color: #111827;
+    background: #111827;
 }
-
+div[data-testid="stMetric"] {
+    background: #172235;
+    border: 1px solid #26354c;
+    padding: 14px;
+    border-radius: 12px;
+}
 .match-card {
-    background-color: #172235;
+    background: #172235;
     border: 1px solid #26354c;
     border-radius: 12px;
-    padding: 18px;
+    padding: 16px;
     margin-bottom: 12px;
 }
-
-.team-name {
-    font-size: 19px;
-    font-weight: bold;
-    color: white;
-}
-
-.match-info {
-    color: #9ca3af;
+.muted {
+    color: #94a3b8;
     font-size: 13px;
-}
-
-h1, h2, h3 {
-    color: white;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# =====================================
-# HEADER
-# =====================================
+# ==================================================
+# HTTP AND DATA HELPERS
+# ==================================================
 
-st.title("🏆 SPORTS ANALYTICS HUB")
-st.caption("Worldwide sports fixtures and statistical analysis")
-
-st.divider()
-
-# =====================================
-# SPORTS SELECTION
-# =====================================
-
-sports = [
-    "Football",
-    "Basketball",
-    "Tennis",
-    "NHL Ice Hockey"
-]
-
-selected_sport = st.sidebar.selectbox(
-    "Choose Sport",
-    sports
-)
-
-st.sidebar.divider()
-st.sidebar.caption("Sports Analytics Hub")
-st.sidebar.caption("Educational statistics dashboard")
-
-# =====================================
-# DATA FUNCTIONS
-# =====================================
-
-@st.cache_data(ttl=300)
-def load_sportscore(sport):
-
-    url = "https://sportscore.com/api/widget/matches/"
-
+@st.cache_data(ttl=300, show_spinner=False)
+def fetch_json(url, params=None):
     response = requests.get(
         url,
-        params={
-            "sport": sport,
-            "limit": 30
-        },
-        timeout=25
+        params=params,
+        timeout=25,
+        headers={"User-Agent": "SportsAnalyticsHub/2.0"}
     )
-
     response.raise_for_status()
-    data = response.json()
+    return response.json()
 
+
+def extract_list(data):
     if isinstance(data, list):
         return data
 
@@ -115,31 +83,11 @@ def load_sportscore(sport):
     return []
 
 
-@st.cache_data(ttl=300)
-def load_nhl():
-
-    url = "https://api-web.nhle.com/v1/schedule/now"
-
-    response = requests.get(
-        url,
-        timeout=25
-    )
-
-    response.raise_for_status()
-    return response.json()
-
-
-# =====================================
-# TEAM NAME FUNCTION
-# =====================================
-
-def get_team_name(team, fallback):
-
+def team_name(team, fallback="Unknown team"):
     if isinstance(team, str):
         return team
 
     if isinstance(team, dict):
-
         for key in ["name", "title", "displayName"]:
             if team.get(key):
                 return str(team[key])
@@ -149,231 +97,521 @@ def get_team_name(team, fallback):
         if isinstance(common, dict):
             return common.get("default", fallback)
 
+        if isinstance(common, str):
+            return common
+
         return team.get("abbrev", fallback)
 
     return fallback
 
 
-# =====================================
+def valid_score(value):
+    if value is None or value == "":
+        return None
+
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def parse_datetime(value):
+    if not value:
+        return None
+
+    try:
+        dt = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+
+        return dt.astimezone(timezone.utc)
+
+    except (ValueError, TypeError):
+        return None
+
+
+# ==================================================
+# SPORT SCORE FEED
+# ==================================================
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_sportscore(sport):
+    url = "https://sportscore.com/api/widget/matches/"
+
+    data = fetch_json(
+        url,
+        {"sport": sport, "limit": 100}
+    )
+
+    return extract_list(data)
+
+
+def normalize_sportscore(matches):
+    rows = []
+
+    for match in matches:
+        if not isinstance(match, dict):
+            continue
+
+        home = team_name(match.get("home"), "Home")
+        away = team_name(match.get("away"), "Away")
+
+        home_score = valid_score(
+            match.get("home_score")
+        )
+        away_score = valid_score(
+            match.get("away_score")
+        )
+
+        status = str(
+            match.get("status")
+            or match.get("state")
+            or ""
+        )
+
+        date_value = (
+            match.get("date")
+            or match.get("start_time")
+            or match.get("datetime")
+        )
+
+        dt = parse_datetime(date_value)
+
+        rows.append({
+            "Date": date_value or "Unknown",
+            "Date UTC": dt,
+            "Home Team": home,
+            "Away Team": away,
+            "Home Score": home_score,
+            "Away Score": away_score,
+            "Status": status,
+            "Sport": "SportScore"
+        })
+
+    return rows
+
+
+# ==================================================
+# NHL FEED
+# ==================================================
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_nhl():
+    return fetch_json(
+        "https://api-web.nhle.com/v1/schedule/now"
+    )
+
+
+def normalize_nhl(data):
+    rows = []
+
+    for day in data.get("gameWeek", []):
+        for game in day.get("games", []):
+
+            home = game.get("homeTeam", {})
+            away = game.get("awayTeam", {})
+
+            rows.append({
+                "Date": game.get("gameDate", ""),
+                "Date UTC": parse_datetime(
+                    game.get("startTimeUTC")
+                ),
+                "Home Team": team_name(home, "Home"),
+                "Away Team": team_name(away, "Away"),
+                "Home Score": valid_score(home.get("score")),
+                "Away Score": valid_score(away.get("score")),
+                "Status": game.get("gameState", ""),
+                "Sport": "NHL"
+            })
+
+    return rows
+
+
+# ==================================================
+# MATCH STATUS
+# ==================================================
+
+def classify_match(row):
+    status = str(row["Status"]).strip().upper()
+
+    live_words = [
+        "LIVE", "IN_PROGRESS", "IN PROGRESS",
+        "1ST", "2ND", "3RD", "PERIOD"
+    ]
+
+    finished_words = [
+        "FINISHED", "FT", "FULL TIME",
+        "COMPLETED", "FINAL", "OFF", "ENDED"
+    ]
+
+    if any(word in status for word in live_words):
+        return "Live"
+
+    if any(word in status for word in finished_words):
+        return "Results"
+
+    if row["Home Score"] is not None and row["Away Score"] is not None:
+        if status in ["LIVE", "IN_PROGRESS"]:
+            return "Live"
+
+    dt = row["Date UTC"]
+
+    if dt:
+        now = datetime.now(timezone.utc)
+
+        if dt > now:
+            return "Upcoming"
+
+    if status in ["SCHEDULED", "NS", "NOT_STARTED", "FUT"]:
+        return "Upcoming"
+
+    if status in ["PRE", ""]:
+        return "Upcoming" if dt and dt > datetime.now(timezone.utc) else "Unknown"
+
+    return "Unknown"
+
+
+def make_dataframe(rows):
+    columns = [
+        "Date", "Date UTC", "Home Team", "Away Team",
+        "Home Score", "Away Score", "Status", "Sport"
+    ]
+
+    df = pd.DataFrame(rows, columns=columns)
+
+    if not df.empty:
+        df["Category"] = df.apply(classify_match, axis=1)
+
+    return df
+
+
+# ==================================================
+# LOAD MATCHES
+# ==================================================
+
+def get_matches(sport):
+    if sport == "NHL Ice Hockey":
+        return make_dataframe(normalize_nhl(load_nhl()))
+
+    raw = load_sportscore(SPORTS[sport])
+    return make_dataframe(normalize_sportscore(raw))
+
+
+# ==================================================
 # MATCH CARD
-# =====================================
+# ==================================================
 
-def show_match_card(
-    home,
-    away,
-    date="Date unavailable",
-    status="Status unavailable",
-    home_score=None,
-    away_score=None
-):
-
+def show_match_card(row):
     home_score = (
-        "—" if home_score is None or home_score == ""
-        else home_score
+        "—" if pd.isna(row["Home Score"])
+        else str(int(row["Home Score"]))
+        if row["Home Score"].is_integer()
+        else str(row["Home Score"])
     )
 
     away_score = (
-        "—" if away_score is None or away_score == ""
-        else away_score
+        "—" if pd.isna(row["Away Score"])
+        else str(int(row["Away Score"]))
+        if row["Away Score"].is_integer()
+        else str(row["Away Score"])
     )
 
     st.markdown(
         f"""
         <div class="match-card">
-            <div class="match-info">
-                📅 {date} &nbsp; | &nbsp; {status}
+            <div class="muted">
+                📅 {row['Date']} &nbsp; | &nbsp; {row['Category']}
             </div>
             <br>
-            <div class="team-name">
-                🏠 {home} &nbsp; {home_score}
-            </div>
-            <div style="color:#64748b; padding:8px 0;">
-                VS
-            </div>
-            <div class="team-name">
-                ✈️ {away} &nbsp; {away_score}
-            </div>
+            <b>🏠 {row['Home Team']}</b>
+            <span style="float:right">{home_score}</span>
+            <hr style="border-color:#334155">
+            <b>✈️ {row['Away Team']}</b>
+            <span style="float:right">{away_score}</span>
         </div>
         """,
         unsafe_allow_html=True
     )
 
 
-# =====================================
-# NHL FIXTURES
-# =====================================
+# ==================================================
+# STATISTICS ENGINE
+# ==================================================
 
-def display_nhl():
+def completed_matches(df):
+    if df.empty:
+        return df
 
-    st.subheader("🏒 NHL Ice Hockey Fixtures")
+    return df[
+        (df["Category"] == "Results")
+        & df["Home Score"].notna()
+        & df["Away Score"].notna()
+    ].copy()
 
-    try:
 
-        with st.spinner("Loading NHL fixtures..."):
+def team_statistics(df, selected_team):
+    records = []
 
-            data = load_nhl()
+    for _, row in df.iterrows():
 
-        games = []
+        if row["Home Team"] == selected_team:
+            scored = row["Home Score"]
+            conceded = row["Away Score"]
 
-        for day in data.get("gameWeek", []):
-
-            for game in day.get("games", []):
-
-                away = game.get("awayTeam", {})
-                home = game.get("homeTeam", {})
-
-                away_name = get_team_name(
-                    away,
-                    "Away Team"
-                )
-
-                home_name = get_team_name(
-                    home,
-                    "Home Team"
-                )
-
-                games.append({
-                    "Date": game.get("gameDate", ""),
-                    "Away Team": away_name,
-                    "Away Score": away.get("score"),
-                    "Home Team": home_name,
-                    "Home Score": home.get("score"),
-                    "Status": game.get("gameState", "Scheduled")
-                })
-
-        if games:
-
-            st.success(f"Loaded {len(games)} NHL games")
-
-            for game in games:
-
-                show_match_card(
-                    home=game["Home Team"],
-                    away=game["Away Team"],
-                    date=game["Date"],
-                    status=game["Status"],
-                    home_score=game["Home Score"],
-                    away_score=game["Away Score"]
-                )
+        elif row["Away Team"] == selected_team:
+            scored = row["Away Score"]
+            conceded = row["Home Score"]
 
         else:
+            continue
 
-            st.info("No NHL fixtures found right now.")
+        if pd.isna(scored) or pd.isna(conceded):
+            continue
 
-    except Exception as e:
+        records.append({
+            "Date": row["Date"],
+            "Opponent": (
+                row["Away Team"]
+                if row["Home Team"] == selected_team
+                else row["Home Team"]
+            ),
+            "Scored": scored,
+            "Conceded": conceded,
+            "Total": scored + conceded,
+            "Result": (
+                "W" if scored > conceded
+                else "L" if scored < conceded
+                else "D"
+            )
+        })
 
-        st.error(f"NHL connection error: {e}")
+    result = pd.DataFrame(records)
 
+    if not result.empty:
+        result = result.tail(5)
 
-# =====================================
-# FOOTBALL, BASKETBALL AND TENNIS
-# =====================================
-
-def display_other_sports():
-
-    sport_codes = {
-        "Football": "football",
-        "Basketball": "basketball",
-        "Tennis": "tennis"
-    }
-
-    sport_code = sport_codes[selected_sport]
-
-    st.subheader(f"🏟️ {selected_sport} Fixtures")
-
-    try:
-
-        with st.spinner(f"Loading {selected_sport} fixtures..."):
-
-            matches = load_sportscore(sport_code)
-
-        if matches:
-
-            st.success(f"Loaded {len(matches)} matches")
-
-            for match in matches:
-
-                if not isinstance(match, dict):
-                    continue
-
-                home = get_team_name(
-                    match.get("home"),
-                    "Home Team"
-                )
-
-                away = get_team_name(
-                    match.get("away"),
-                    "Away Team"
-                )
-
-                date = (
-                    match.get("date")
-                    or match.get("start_time")
-                    or "Date unavailable"
-                )
-
-                status = (
-                    match.get("status")
-                    or match.get("state")
-                    or "Status unavailable"
-                )
-
-                show_match_card(
-                    home=home,
-                    away=away,
-                    date=date,
-                    status=status,
-                    home_score=match.get("home_score"),
-                    away_score=match.get("away_score")
-                )
-
-        else:
-
-            st.info("No fixtures returned right now.")
-
-    except Exception as e:
-
-        st.error(f"Connection error: {e}")
+    return result
 
 
-# =====================================
-# REFRESH BUTTON
-# =====================================
+# ==================================================
+# HEADER AND SIDEBAR
+# ==================================================
 
-if st.sidebar.button("🔄 Refresh Fixtures"):
+st.title("🏆 SPORTS ANALYTICS HUB")
+st.caption("Multi-sport fixtures, results and statistics")
 
+st.sidebar.title("Navigation")
+
+sport = st.sidebar.selectbox(
+    "Select sport",
+    list(SPORTS.keys())
+)
+
+page = st.sidebar.radio(
+    "Choose section",
+    [
+        "Upcoming Matches",
+        "Live Matches",
+        "Results",
+        "Statistics"
+    ]
+)
+
+if st.sidebar.button("🔄 Refresh all data"):
     st.cache_data.clear()
     st.rerun()
 
+st.sidebar.caption("Data refresh interval: 5 minutes")
 
-# =====================================
-# MAIN DISPLAY
-# =====================================
+# ==================================================
+# FETCH SELECTED SPORT
+# ==================================================
 
-if selected_sport == "NHL Ice Hockey":
+try:
+    with st.spinner(f"Loading {sport} data..."):
+        df = get_matches(sport)
 
-    display_nhl()
+except requests.RequestException as error:
+    st.error(f"Data connection failed: {error}")
+    st.stop()
 
-else:
+except Exception as error:
+    st.error(f"Could not process the data: {error}")
+    st.stop()
 
-    display_other_sports()
+if df.empty:
+    st.warning("No matches were returned by the data provider.")
+    st.stop()
 
+# ==================================================
+# DASHBOARD METRICS
+# ==================================================
 
-# =====================================
+st.subheader(f"{sport} Overview")
+
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric("All matches", len(df))
+c2.metric("Upcoming", len(df[df["Category"] == "Upcoming"]))
+c3.metric("Live", len(df[df["Category"] == "Live"]))
+c4.metric("Results", len(df[df["Category"] == "Results"]))
+
+st.divider()
+
+# ==================================================
+# UPCOMING MATCHES
+# ==================================================
+
+if page == "Upcoming Matches":
+
+    st.subheader("📅 Upcoming Matches")
+
+    upcoming = df[df["Category"] == "Upcoming"].copy()
+
+    if not upcoming.empty:
+        for _, row in upcoming.iterrows():
+            show_match_card(row)
+    else:
+        st.info(
+            "No upcoming matches were identified in the current feed."
+        )
+
+# ==================================================
+# LIVE MATCHES
+# ==================================================
+
+elif page == "Live Matches":
+
+    st.subheader("🔴 Live Matches")
+
+    live = df[df["Category"] == "Live"]
+
+    if not live.empty:
+        for _, row in live.iterrows():
+            show_match_card(row)
+    else:
+        st.info("No live matches found right now.")
+
+# ==================================================
+# RESULTS
+# ==================================================
+
+elif page == "Results":
+
+    st.subheader("🏁 Completed Matches")
+
+    results = completed_matches(df)
+
+    if not results.empty:
+        for _, row in results.iterrows():
+            show_match_card(row)
+    else:
+        st.info("No completed matches with valid scores found.")
+
+# ==================================================
+# STATISTICS
+# ==================================================
+
+elif page == "Statistics":
+
+    st.subheader("📊 Team Statistics")
+
+    results = completed_matches(df)
+
+    if results.empty:
+        st.info(
+            "Statistics will appear when completed matches "
+            "with valid scores are available."
+        )
+
+    else:
+
+        teams = sorted(set(
+            results["Home Team"].dropna().tolist()
+            + results["Away Team"].dropna().tolist()
+        ))
+
+        selected_team = st.selectbox(
+            "Choose a team or player",
+            teams
+        )
+
+        stats = team_statistics(results, selected_team)
+
+        if not stats.empty:
+
+            st.markdown("### Last five available completed matches")
+
+            st.dataframe(
+                stats,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.markdown("### Scoring averages")
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric(
+                "Average scored",
+                round(stats["Scored"].mean(), 2)
+            )
+
+            col2.metric(
+                "Average conceded",
+                round(stats["Conceded"].mean(), 2)
+            )
+
+            col3.metric(
+                "Average combined",
+                round(stats["Total"].mean(), 2)
+            )
+
+            chart_data = stats.melt(
+                id_vars=["Opponent"],
+                value_vars=["Scored", "Conceded"],
+                var_name="Metric",
+                value_name="Points"
+            )
+
+            fig = px.bar(
+                chart_data,
+                x="Opponent",
+                y="Points",
+                color="Metric",
+                barmode="group",
+                title=f"{selected_team}: Scoring comparison"
+            )
+
+            fig.update_layout(
+                paper_bgcolor="#0b1120",
+                plot_bgcolor="#172235",
+                font_color="white"
+            )
+
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
+
+        else:
+            st.info("Not enough valid results for this team.")
+
+# ==================================================
 # FOOTER
-# =====================================
+# ==================================================
 
 st.divider()
 
 st.caption(
-    "Sports Analytics Hub | Educational sports statistics"
+    "Sports Analytics Hub V2 | Educational sports statistics"
 )
 
 st.caption(
-    "Football, Basketball and Tennis data: "
-    "SportScore"
+    "Football, Basketball and Tennis data: SportScore. "
+    "NHL data: NHL public schedule."
 )
 
-st.caption(
-    "NHL schedule data: NHL"
-)
