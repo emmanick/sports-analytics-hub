@@ -646,52 +646,26 @@ def load_espn():
 # DISPLAY MATCHES
 # ------------------------------
 
-def show_matches(data):
-
-    if not data:
-        st.info("No matches returned for this selection.")
+def show_matches(matches):
+    if not matches:
+        st.info("No matches available.")
         return
 
-    for match in data:
-
+    for match in matches:
         with st.container(border=True):
+            st.subheader(match.get("Match", "Match details"))
 
-            st.caption(
-                f"{match['Competition']} | "
-                f"{match['Status']} | "
-                f"{local_time(match['Date'])}"
-            )
+            a, b = st.columns(2)
 
-            left, middle, right = st.columns([4, 2, 4])
+            with a:
+                a.write(f"Sport: {match.get('Sport', 'N/A')}")
+                a.write(f"Venue: {match.get('Venue', 'N/A')}")
+                a.write(f"City: {match.get('City', 'N/A')}")
 
-            left.markdown(f"**{match['Home']}**")
-
-            if match.get("Score"):
-                middle.markdown(f"### {match['Score']}")
-
-            elif match["Category"] == "Upcoming":
-                middle.markdown("### vs")
-
-            else:
-                middle.markdown(
-                    f"### {match['Home Score']} - "
-                    f"{match['Away Score']}"
-                )
-
-            right.markdown(f"**{match['Away']}**")
-
-            with st.expander("Match information"):
-
-                a, b = st.columns(2)
-
-                a.write(f"Sport: {match['Sport']}")
-a.write(f"Venue: {match['Venue']}")
-a.write(f"City: {match['City']}")
-
-b.write(f"Round: {match['Round']}")
-b.write(f"Status: {match['Status']}")
-b.write(f"Source: {match['Source']}")
-
+            with b:
+                b.write(f"Round: {match.get('Round', 'N/A')}")
+                b.write(f"Status: {match.get('Status', 'N/A')}")
+                b.write(f"Source: {match.get('Source', 'N/A')}")
 
 def loaded_team_games(data, team_name):
 
