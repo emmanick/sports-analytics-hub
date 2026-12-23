@@ -172,23 +172,20 @@ elif page == "Fixtures":
                     sport_options[selected_sport]
                 )
 
-            if matches:
+                        if matches:
                 st.success(f"Loaded {len(matches)} matches")
 
-for match in matches:
-    home = match.get("home", "Home")
-    away = match.get("away", "Away")
+                for match in matches:
+                    home = match.get("home", "Home")
+                    away = match.get("away", "Away")
 
-    with st.container(border=True):
-        st.markdown(f"### 🏠 {home}")
-        st.markdown("**VS**")
-        st.markdown(f"### ✈️ {away}")
+                    with st.container(border=True):
+                        st.markdown(f"### 🏠 {home}")
+                        st.markdown("**VS**")
+                        st.markdown(f"### ✈️ {away}")
+
             else:
                 st.info("No matches returned right now.")
-
-            st.markdown(
-                "[Powered by SportScore](https://sportscore.com/)"
-            )
 
         except Exception as e:
             st.error(f"Data connection error: {e}")
