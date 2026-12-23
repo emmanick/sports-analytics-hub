@@ -3,7 +3,77 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 from datetime import date
+import urllib.request
+import urllib.error
+import json
+import base64
 
+def github_request(method, payload=None):
+    token = st.secrets["GITHUB_TOKEN"]
+    repo = st.secrets["GITHUB_REPO"]
+
+    url = f"https://api.github.com/repos/{repo}/contents/table_tennis_matches.csv"
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"
+    }
+
+    if payload is not None:
+        payload["message"] = "Update Table Tennis match records"
+        data = json.dumps(payload).encode("utf-8")
+    else:
+        data = None
+
+    request = urllib.request.Request(
+        url, data=data, headers=headers, method=method
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+def load_matches():
+    result = github_request("GET")
+
+    columns = [
+        "Date", "Country", "Competition / League",
+        "Format", "Player A", "Player B",
+        "A Sets Won", "B Sets Won",
+        "A Points Won", "B Points Won"
+    ]
+
+    if result is None:
+        return pd.DataFrame(columns=columns)
+
+    content = base64.b64decode(result["content"]).decode("utf-8")
+    return pd.read_csv(pd.io.common.StringIO(content))
+
+def save_match(new_match):
+    current = load_matches()
+
+    updated = pd.concat(
+        [current, pd.DataFrame([new_match])],
+        ignore_index=True
+    )
+
+    content = base64.b64encode(
+        updated.to_csv(index=False).encode("utf-8")
+    ).decode("utf-8")
+
+    old = github_request("GET")
+    payload = {"content": content}
+
+    if old:
+        payload["sha"] = old["sha"]
+
+    github_request("PUT", payload)
+    return updated
 st.set_page_config(
     page_title="Sports Analytics Hub",
     page_icon="🏓",
