@@ -71,26 +71,80 @@ if page == "Dashboard":
         "testing compatible data sources."
     )
 
+
 elif page == "Fixtures":
-    st.title("🌍 Worldwide Fixtures")
+    st.title("🌍 Worldwide Live Fixtures")
 
-    selected = st.selectbox("Sport", SPORTS)
+    sport_options = {
+        "Football": "football",
+        "Basketball": "basketball",
+        "Tennis": "tennis"
+    }
 
-    start = st.date_input("From", date.today())
-    end = st.date_input(
-        "To", date.today() + timedelta(days=7)
+    selected_sport = st.selectbox(
+        "Choose Sport",
+        ["Football", "Basketball", "Tennis",
+         "Table Tennis", "NHL Ice Hockey"]
     )
 
-    if end < start:
-        st.error("End date must be after start date.")
-    else:
-        st.info(
-            f"Selected: {selected} | {start} to {end}"
-        )
+    if selected_sport not in sport_options:
         st.warning(
-            "Live fixture feed is not connected yet. "
-            "No sample games are presented as real fixtures."
+            "A verified live data source for this sport "
+            "has not been connected yet."
         )
+
+    else:
+        if st.button("🔄 Load Latest Matches"):
+            st.cache_data.clear()
+
+        @st.cache_data(ttl=300)
+        def load_matches(sport):
+            url = "https://sportscore.com/api/widget/matches/"
+            response = requests.get(
+                url,
+                params={"sport": sport, "limit": 30},
+                timeout=20
+            )
+            response.raise_for_status()
+            data = response.json()
+            return data.get("matches", [])
+
+        try:
+            with st.spinner("Loading real sports data..."):
+                matches = load_matches(
+                    sport_options[selected_sport]
+                )
+
+            if matches:
+                st.success(
+                    f"Loaded {len(matches)} matches"
+                )
+
+                df = pd.json_normalize(matches)
+
+                st.dataframe(
+                    df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.caption(
+                    "Data provided by SportScore"
+                )
+
+            else:
+                st.info("No matches returned right now.")
+
+        except requests.exceptions.RequestException as e:
+            st.error(f"Data connection error: {e}")
+
+        except Exception as e:
+            st.error(f"Could not process match data: {e}")
+
+        st.markdown(
+            '[Powered by SportScore](https://sportscore.com/)'
+        )
+        
 
 elif page == "Match Analysis":
     st.title(f"📈 {sport} Match Analysis")
