@@ -129,7 +129,7 @@ elif page == "Fixtures":
                     })
 
                     if games:
-            st.success(f"Loaded {len(games)} NHL games")
+                        st.success(f"Loaded {len(games)} NHL games")
 
             for game in games:
                 away_score = game.get("Away Score")
