@@ -220,7 +220,7 @@ if page == "Add Match":
                 }
 
             
-            try:
+    try:
                 st.session_state.matches = save_match(new_match)
                 st.success("Match saved permanently to your private GitHub repository!")
             except Exception as e:
