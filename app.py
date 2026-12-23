@@ -5,11 +5,10 @@ import requests
 import plotly.express as px
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
-# =====================================================
+# ==========================================
 # SPORTYCLAW AI
-# =====================================================
+# ==========================================
 
 st.set_page_config(
     page_title="SportyClaw AI",
@@ -18,6 +17,7 @@ st.set_page_config(
 )
 
 LAGOS = ZoneInfo("Africa/Lagos")
+
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
 
 HEADERS = {
@@ -48,62 +48,49 @@ COMPETITIONS = {
 }
 
 ALL_COMPETITIONS = {
-    competition: path
-    for sport in COMPETITIONS.values()
-    for competition, path in sport.items()
+    name: path
+    for group in COMPETITIONS.values()
+    for name, path in group.items()
 }
 
-# =====================================================
-# STYLING
-# =====================================================
+# ==========================================
+# STYLE
+# ==========================================
 
 st.markdown("""
 <style>
-.main {
-    background-color: #0e1117;
+.stApp {
+    background-color: #10141e;
 }
 .match-card {
-    background: #171c27;
-    border: 1px solid #303849;
+    background-color: #1b2230;
+    border: 1px solid #303b50;
     border-radius: 12px;
     padding: 16px;
     margin-bottom: 12px;
 }
-.match-title {
+.team-name {
     font-size: 17px;
-    font-weight: bold;
+    font-weight: 700;
 }
-.match-score {
+.score {
     font-size: 25px;
-    font-weight: bold;
+    font-weight: 800;
     text-align: center;
 }
-.small-text {
-    color: #aab4c5;
+.match-info {
+    color: #aab5c7;
     font-size: 12px;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# =====================================================
+# ==========================================
 # HELPERS
-# =====================================================
+# ==========================================
 
-def now_lagos():
+def now():
     return datetime.now(LAGOS)
-
-
-def safe_text(value, default="Unknown"):
-    if value is None:
-        return default
-    return str(value)
-
-
-def number(value):
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def empty_data():
@@ -118,42 +105,39 @@ def empty_data():
         "Away Numeric",
         "Date",
         "Status",
-        "Venue",
-        "Category"
+        "State",
+        "Venue"
     ])
 
 
-def event_date(event):
-    raw = event.get("date")
-    if not raw:
+def safe_number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_date(value):
+    if not value:
         return None
 
     try:
-        dt = datetime.fromisoformat(
-            raw.replace("Z", "+00:00")
+        result = datetime.fromisoformat(
+            value.replace("Z", "+00:00")
         )
-        return dt.astimezone(LAGOS)
+        return result.astimezone(LAGOS)
     except Exception:
         return None
 
 
-def get_status(event):
-    status = event.get("status", {})
-    status_type = status.get("type", {})
-    return safe_text(
-        status_type.get("detail")
-        or status_type.get("description")
-        or status_type.get("name"),
-        "Unknown"
-    )
-
-
 def parse_event(event, competition):
-    competitors = (
-        event.get("competitions", [{}])[0].get(
-            "competitors", []
-        )
-    )
+    competitions = event.get("competitions", [])
+
+    if not competitions:
+        return None
+
+    match = competitions[0]
+    competitors = match.get("competitors", [])
 
     if len(competitors) < 2:
         return None
@@ -161,73 +145,66 @@ def parse_event(event, competition):
     home = None
     away = None
 
-    for competitor in competitors:
-        if competitor.get("homeAway") == "home":
-            home = competitor
-        elif competitor.get("homeAway") == "away":
-            away = competitor
+    for team in competitors:
+        if team.get("homeAway") == "home":
+            home = team
+        elif team.get("homeAway") == "away":
+            away = team
 
     if home is None or away is None:
         home = competitors[0]
         away = competitors[1]
 
-    home_team = home.get("team", {})
-    away_team = away.get("team", {})
-
-    home_name = safe_text(
-        home_team.get("displayName")
-        or home_team.get("name")
+    home_name = home.get("team", {}).get(
+        "displayName", "Home"
     )
 
-    away_name = safe_text(
-        away_team.get("displayName")
-        or away_team.get("name")
+    away_name = away.get("team", {}).get(
+        "displayName", "Away"
     )
 
-    home_score = safe_text(home.get("score"), "-")
-    away_score = safe_text(away.get("score"), "-")
+    status_info = event.get("status", {})
+    status_type = status_info.get("type", {})
 
-    home_numeric = number(home.get("score"))
-    away_numeric = number(away.get("score"))
-
-    competition_data = event.get("competitions", [{}])[0]
-    venue_data = competition_data.get("venue", {})
-
-    dt = event_date(event)
+    venue = match.get("venue", {}).get(
+        "fullName", "Unknown"
+    )
 
     return {
         "Competition": competition,
-        "Event": safe_text(event.get("name")),
+        "Event": event.get("name", "Match"),
         "Home": home_name,
         "Away": away_name,
-        "Home Score": home_score,
-        "Away Score": away_score,
-        "Home Numeric": home_numeric,
-        "Away Numeric": away_numeric,
-        "Date": dt,
-        "Status": get_status(event),
-        "Venue": safe_text(venue_data.get("fullName")),
-        "Category": (
-            "Tennis" if competition == "ATP"
-            else "Other"
-        )
+        "Home Score": str(home.get("score", "-")),
+        "Away Score": str(away.get("score", "-")),
+        "Home Numeric": safe_number(home.get("score")),
+        "Away Numeric": safe_number(away.get("score")),
+        "Date": parse_date(event.get("date")),
+        "Status": status_type.get(
+            "detail",
+            status_type.get("description", "Unknown")
+        ),
+        "State": status_type.get("state", ""),
+        "Venue": venue
     }
 
 
-# =====================================================
-# DATA FETCHING
-# =====================================================
+# ==========================================
+# FETCH MATCHES
+# ==========================================
 
-def fetch_competition(competition, path):
-    today = now_lagos().date()
+@st.cache_data(ttl=600, show_spinner=False)
+def load_competition(competition, path):
 
-    start_date = today - timedelta(days=30)
-    end_date = today + timedelta(days=14)
+    today = now().date()
+
+    start = today - timedelta(days=30)
+    end = today + timedelta(days=14)
 
     date_range = (
-        start_date.strftime("%Y%m%d")
+        start.strftime("%Y%m%d")
         + "-"
-        + end_date.strftime("%Y%m%d")
+        + end.strftime("%Y%m%d")
     )
 
     url = f"{BASE}/{path}/scoreboard"
@@ -244,32 +221,26 @@ def fetch_competition(competition, path):
         )
 
         response.raise_for_status()
+
         payload = response.json()
 
         events = payload.get("events", [])
+
         rows = []
 
         for event in events:
-            parsed = parse_event(event, competition)
+            row = parse_event(event, competition)
 
-            if parsed:
-                rows.append(parsed)
+            if row:
+                rows.append(row)
 
         if not rows:
-            return empty_data(), (
-                "No match data was returned by this feed."
-            )
+            return empty_data(), "No matches returned by this feed."
 
         df = pd.DataFrame(rows)
 
         df = df.drop_duplicates(
             subset=["Event", "Date"]
-        )
-
-        df = df.sort_values(
-            "Date",
-            ascending=True,
-            na_position="last"
         )
 
         return df, None
@@ -278,86 +249,65 @@ def fetch_competition(competition, path):
         return empty_data(), "The data source timed out."
 
     except requests.exceptions.RequestException as error:
-        return empty_data(), f"Could not connect: {error}"
+        return empty_data(), f"Connection error: {error}"
 
     except Exception as error:
         return empty_data(), f"Data error: {error}"
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def load_competition(competition, path):
-    return fetch_competition(competition, path)
-
-
-# =====================================================
+# ==========================================
 # MATCH FILTERS
-# =====================================================
+# ==========================================
 
-def get_upcoming(data):
-    if data.empty:
+def upcoming_matches(df):
+    if df.empty:
         return empty_data()
 
-    current_time = now_lagos()
-
-    return data[
-        (data["Date"].notna())
-        & (data["Date"] > current_time)
+    return df[
+        (df["State"] == "pre")
+        | (
+            (df["State"] == "")
+            & (df["Date"].notna())
+            & (df["Date"] > now())
+        )
     ].copy()
 
 
-def get_live(data):
-    if data.empty:
+def live_matches(df):
+    if df.empty:
         return empty_data()
 
-    keywords = [
-        "in progress",
-        "live",
-        "half",
-        "quarter",
-        "period",
-        "playing"
-    ]
-
-    mask = data["Status"].astype(str).str.lower().apply(
-        lambda value: any(word in value for word in keywords)
-    )
-
-    return data[mask].copy()
+    return df[
+        df["State"] == "in"
+    ].copy()
 
 
-def get_results(data):
-    if data.empty:
+def completed_matches(df):
+    if df.empty:
         return empty_data()
 
-    keywords = [
-        "final",
-        "finished",
-        "full time",
-        "completed"
-    ]
-
-    mask = data["Status"].astype(str).str.lower().apply(
-        lambda value: any(word in value for word in keywords)
-    )
-
-    return data[mask].copy()
+    return df[
+        df["State"] == "post"
+    ].copy()
 
 
-# =====================================================
-# MATCH DISPLAY
-# =====================================================
+# ==========================================
+# MATCH CARDS
+# ==========================================
 
-def show_matches(data):
-    if data.empty:
-        st.info("No matches are currently available in this section.")
+def show_matches(df):
+
+    if df.empty:
+        st.info("No matches available in this section.")
         return
 
-    for _, match in data.iterrows():
+    for _, match in df.iterrows():
+
         match_date = match["Date"]
 
         if pd.notna(match_date):
             date_text = match_date.strftime(
-                "%d %b %Y - %H:%M"
+                "%d %b %Y | %H:%M"
             )
         else:
             date_text = "Date unavailable"
@@ -365,18 +315,20 @@ def show_matches(data):
         st.markdown(
             f"""
             <div class="match-card">
-                <div class="small-text">
-                    {match['Competition']} · {date_text}
+                <div class="match-info">
+                    {match['Competition']} |
+                    {date_text}
                 </div>
-                <div class="match-title">
+                <div class="team-name">
                     {match['Home']}
-                    <span style="color:#8b95a8;"> VS </span>
+                    <span style="color:#8b98ad;"> VS </span>
                     {match['Away']}
                 </div>
-                <div class="match-score">
-                    {match['Home Score']} - {match['Away Score']}
+                <div class="score">
+                    {match['Home Score']} -
+                    {match['Away Score']}
                 </div>
-                <div class="small-text">
+                <div class="match-info">
                     {match['Status']}
                 </div>
             </div>
@@ -385,21 +337,23 @@ def show_matches(data):
         )
 
 
-# =====================================================
-# TEAM ANALYSIS
-# =====================================================
+# ==========================================
+# TEAM STATISTICS
+# ==========================================
 
-def get_history(data, team, before=None):
-    if data.empty:
+def team_history(df, team, before=None):
+
+    if df.empty:
         return empty_data()
 
-    history = data[
+    history = df[
         (
-            (data["Home"] == team)
-            | (data["Away"] == team)
+            (df["Home"] == team)
+            | (df["Away"] == team)
         )
-        & data["Home Numeric"].notna()
-        & data["Away Numeric"].notna()
+        & (df["State"] == "post")
+        & df["Home Numeric"].notna()
+        & df["Away Numeric"].notna()
     ].copy()
 
     if before is not None:
@@ -414,8 +368,9 @@ def get_history(data, team, before=None):
     ).head(5)
 
 
-def team_profile(data, team, before=None):
-    history = get_history(data, team, before)
+def team_profile(df, team, before=None):
+
+    history = team_history(df, team, before)
 
     if history.empty:
         return None
@@ -428,19 +383,20 @@ def team_profile(data, team, before=None):
     losses = 0
 
     for _, match in history.iterrows():
+
         if match["Home"] == team:
-            team_score = match["Home Numeric"]
-            opponent_score = match["Away Numeric"]
+            own = match["Home Numeric"]
+            opponent = match["Away Numeric"]
         else:
-            team_score = match["Away Numeric"]
-            opponent_score = match["Home Numeric"]
+            own = match["Away Numeric"]
+            opponent = match["Home Numeric"]
 
-        scored.append(team_score)
-        conceded.append(opponent_score)
+        scored.append(own)
+        conceded.append(opponent)
 
-        if team_score > opponent_score:
+        if own > opponent:
             wins += 1
-        elif team_score == opponent_score:
+        elif own == opponent:
             draws += 1
         else:
             losses += 1
@@ -456,170 +412,77 @@ def team_profile(data, team, before=None):
     }
 
 
-def display_team_analysis(data, team, competition):
-    st.subheader(team)
-
-    if competition == "ATP":
-        st.info(
-            "Tennis uses set and game scoring. "
-            "This basic team analysis is designed for "
-            "numeric team-score sports, so ATP requires "
-            "a dedicated tennis scoring model."
-        )
-        return
-
-    profile = team_profile(data, team)
-
-    if profile is None:
-        st.warning(
-            "There is not enough completed-match data "
-            "to calculate this team's recent averages."
-        )
-        return
-
-    a, b, c = st.columns(3)
-
-    a.metric(
-        "Average scored",
-        f"{profile['scored']:.2f}"
-    )
-
-    b.metric(
-        "Average conceded",
-        f"{profile['conceded']:.2f}"
-    )
-
-    c.metric(
-        "Matches analysed",
-        profile["games"]
-    )
-
-    st.write(
-        f"**Recent record:** "
-        f"{profile['wins']} wins, "
-        f"{profile['draws']} draws, "
-        f"{profile['losses']} losses"
-    )
-
-    chart_data = pd.DataFrame({
-        "Category": ["Scored", "Conceded"],
-        "Average": [
-            profile["scored"],
-            profile["conceded"]
-        ]
-    })
-
-    fig = px.bar(
-        chart_data,
-        x="Category",
-        y="Average",
-        title="Recent 5-match scoring averages"
-    )
-
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
-
-    st.write("Recent matches")
-
-    st.dataframe(
-        profile["history"][
-            [
-                "Date",
-                "Home",
-                "Away",
-                "Home Score",
-                "Away Score"
-            ]
-        ],
-        use_container_width=True,
-        hide_index=True
-    )
-
-
-# =====================================================
+# ==========================================
 # DAILY ANALYSIS
-# =====================================================
+# ==========================================
 
-def daily_report(match, data):
-    st.markdown("---")
-
-    st.subheader(
-        f"{match['Home']} vs {match['Away']}"
-    )
+def analyse_match(match, df):
 
     if match["Competition"] == "ATP":
         st.info(
-            "Tennis match detected. A dedicated set-based "
-            "analysis is needed for accurate tennis statistics."
+            "Tennis needs a separate set-based scoring model. "
+            "This numeric team-score analysis does not apply."
         )
         return
 
-    match_date = match["Date"]
-
-    home_profile = team_profile(
-        data,
+    home = team_profile(
+        df,
         match["Home"],
-        match_date
+        match["Date"]
     )
 
-    away_profile = team_profile(
-        data,
+    away = team_profile(
+        df,
         match["Away"],
-        match_date
+        match["Date"]
     )
 
-    if home_profile is None or away_profile is None:
+    if home is None or away is None:
         st.warning(
-            "Not enough recent completed-match data "
+            "Insufficient recent completed-match data "
             "for both teams."
         )
         return
 
-    home_average = (
-        home_profile["scored"]
-        + away_profile["conceded"]
+    home_estimate = (
+        home["scored"] + away["conceded"]
     ) / 2
 
-    away_average = (
-        away_profile["scored"]
-        + home_profile["conceded"]
+    away_estimate = (
+        away["scored"] + home["conceded"]
     ) / 2
 
-    combined_average = home_average + away_average
+    total_estimate = home_estimate + away_estimate
 
     a, b, c = st.columns(3)
 
     a.metric(
         "Home estimated average",
-        f"{home_average:.2f}"
+        f"{home_estimate:.2f}"
     )
 
     b.metric(
         "Away estimated average",
-        f"{away_average:.2f}"
+        f"{away_estimate:.2f}"
     )
 
     c.metric(
         "Combined estimated average",
-        f"{combined_average:.2f}"
+        f"{total_estimate:.2f}"
     )
-
-    st.write("**Recent data comparison**")
 
     comparison = pd.DataFrame({
         "Team": [
             match["Home"],
             match["Away"]
         ],
-        "Average scored": [
-            home_profile["scored"],
-            away_profile["scored"]
+        "Recent average scored": [
+            home["scored"],
+            away["scored"]
         ],
-        "Average conceded": [
-            home_profile["conceded"],
-            away_profile["conceded"]
+        "Recent average conceded": [
+            home["conceded"],
+            away["conceded"]
         ]
     })
 
@@ -630,24 +493,24 @@ def daily_report(match, data):
     )
 
     st.caption(
-        "Educational statistical estimate based on recent "
-        "completed matches. It is not a guaranteed result."
+        "Educational statistical estimate using up to "
+        "five recent completed matches. Not a guaranteed result."
     )
 
 
-# =====================================================
+# ==========================================
 # SIDEBAR
-# =====================================================
+# ==========================================
 
 st.sidebar.title("🐾 SportyClaw AI")
 
 sport = st.sidebar.selectbox(
-    "Choose sport",
+    "Select sport",
     list(COMPETITIONS.keys())
 )
 
 competition = st.sidebar.selectbox(
-    "Choose competition",
+    "Select competition",
     list(COMPETITIONS[sport].keys())
 )
 
@@ -664,46 +527,49 @@ page = st.sidebar.radio(
     ]
 )
 
-if st.sidebar.button("Refresh all data"):
+if st.sidebar.button("Refresh data"):
     st.cache_data.clear()
     st.rerun()
 
+
+# ==========================================
+# LOAD SELECTED COMPETITION
+# ==========================================
+
 path = COMPETITIONS[sport][competition]
 
-# =====================================================
-# LOAD SELECTED COMPETITION
-# =====================================================
-
-with st.spinner(f"Loading {competition} data..."):
-    data, error_message = load_competition(
+with st.spinner("Loading match data..."):
+    df, error = load_competition(
         competition,
         path
     )
 
-upcoming = get_upcoming(data)
-live = get_live(data)
-results = get_results(data)
+upcoming = upcoming_matches(df)
+live = live_matches(df)
+results = completed_matches(df)
 
 st.title("🐾 SportyClaw AI")
+
 st.caption(
-    f"{sport} · {competition} · "
-    f"{now_lagos().strftime('%d %B %Y')}"
+    f"{sport} | {competition} | "
+    f"{now().strftime('%d %B %Y')}"
 )
 
-if error_message:
-    st.warning(error_message)
+if error:
+    st.warning(error)
 
-# =====================================================
+
+# ==========================================
 # DASHBOARD
-# =====================================================
+# ==========================================
 
 if page == "Dashboard":
 
-    st.subheader("Competition dashboard")
+    st.subheader("Dashboard")
 
     a, b, c, d = st.columns(4)
 
-    a.metric("Total matches", len(data))
+    a.metric("Total matches", len(df))
     b.metric("Upcoming", len(upcoming))
     c.metric("Live", len(live))
     d.metric("Completed", len(results))
@@ -711,180 +577,337 @@ if page == "Dashboard":
     st.markdown("---")
 
     st.subheader("Upcoming matches")
-    show_matches(upcoming.head(10))
+    show_matches(upcoming.head(8))
 
     st.subheader("Live matches")
-    show_matches(live.head(10))
+    show_matches(live.head(8))
 
     st.subheader("Recent results")
-    show_matches(results.tail(10).iloc[::-1])
+    show_matches(
+        results.sort_values(
+            "Date",
+            ascending=False
+        ).head(8)
+    )
 
 
-# =====================================================
-# UPCOMING MATCHES
-# =====================================================
+# ==========================================
+# UPCOMING
+# ==========================================
 
 elif page == "Upcoming Matches":
 
     st.subheader("Upcoming matches")
-
-    if upcoming.empty:
-        st.info(
-            "No upcoming matches were returned by this "
-            "competition's data feed."
-        )
-    else:
-        show_matches(upcoming)
+    show_matches(upcoming)
 
 
-# =====================================================
-# LIVE MATCHES
-# =====================================================
+# ==========================================
+# LIVE
+# ==========================================
 
 elif page == "Live Matches":
 
     st.subheader("Live matches")
-
-    if live.empty:
-        st.info(
-            "There are no live matches returned by "
-            "this competition's data feed."
-        )
-    else:
-        show_matches(live)
+    show_matches(live)
 
 
-# =====================================================
+# ==========================================
 # RESULTS
-# =====================================================
+# ==========================================
 
 elif page == "Results":
 
     st.subheader("Completed matches")
 
-    if results.empty:
-        st.info(
-            "No completed matches were returned by "
-            "this competition's data feed."
+    show_matches(
+        results.sort_values(
+            "Date",
+            ascending=False
         )
-    else:
-        show_matches(
-            results.sort_values(
-                "Date",
-                ascending=False
-            )
-        )
+    )
 
 
-# =====================================================
+# ==========================================
 # TEAM ANALYSIS
-# =====================================================
+# ==========================================
 
 elif page == "Team Analysis":
 
     st.subheader("Team analysis")
 
-    if data.empty:
-        st.warning(
-            "No competition data is available for analysis."
+    if df.empty:
+        st.warning("No competition data available.")
+    elif competition == "ATP":
+        st.info(
+            "ATP tennis requires a dedicated tennis "
+            "set and game analysis model."
         )
     else:
+
         teams = sorted(
-            set(data["Home"].dropna().tolist())
-            | set(data["Away"].dropna().tolist())
+            set(df["Home"].dropna())
+            | set(df["Away"].dropna())
         )
 
         if not teams:
-            st.info("No teams were found.")
+            st.info("No teams found.")
         else:
-            selected_team = st.selectbox(
-                "Select a team",
+
+            team = st.selectbox(
+                "Choose team",
                 teams
             )
 
-            display_team_analysis(
-                data,
-                selected_team,
-                competition
-            )
+            profile = team_profile(df, team)
+
+            if profile is None:
+                st.warning(
+                    "Not enough completed matches "
+                    "to analyse this team."
+                )
+            else:
+
+                a, b, c = st.columns(3)
+
+                a.metric(
+                    "Average scored",
+                    f"{profile['scored']:.2f}"
+                )
+
+                b.metric(
+                    "Average conceded",
+                    f"{profile['conceded']:.2f}"
+                )
+
+                c.metric(
+                    "Matches analysed",
+                    profile["games"]
+                )
+
+                st.write(
+                    f"Record: {profile['wins']} wins, "
+                    f"{profile['draws']} draws, "
+                    f"{profile['losses']} losses"
+                )
+
+                chart = pd.DataFrame({
+                    "Type": ["Scored", "Conceded"],
+                    "Average": [
+                        profile["scored"],
+                        profile["conceded"]
+                    ]
+                })
+
+                fig = px.bar(
+                    chart,
+                    x="Type",
+                    y="Average",
+                    title="Recent scoring averages"
+                )
+
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
+
+                st.dataframe(
+                    profile["history"][
+                        [
+                            "Date",
+                            "Home",
+                            "Away",
+                            "Home Score",
+                            "Away Score"
+                        ]
+                    ],
+                    use_container_width=True,
+                    hide_index=True
+                )
 
 
-# =====================================================
+# ==========================================
 # STATISTICS
-# =====================================================
+# ==========================================
 
 elif page == "Statistics":
 
     st.subheader("Competition statistics")
 
-    if results.empty:
+    numeric = results.dropna(
+        subset=[
+            "Home Numeric",
+            "Away Numeric"
+        ]
+    ).copy()
+
+    if numeric.empty:
+
         st.info(
-            "There is not enough completed-match data "
-            "to display statistics."
+            "No numeric completed-match data is "
+            "available for statistics."
         )
+
     else:
-        stats = results.copy()
 
-        stats["Total Score"] = (
-            stats["Home Numeric"]
-            + stats["Away Numeric"]
+        numeric["Total Score"] = (
+            numeric["Home Numeric"]
+            + numeric["Away Numeric"]
         )
 
-        numeric_stats = stats.dropna(
-            subset=["Total Score"]
+        average = numeric["Total Score"].mean()
+        highest = numeric["Total Score"].max()
+        lowest = numeric["Total Score"].min()
+
+        a, b, c = st.columns(3)
+
+        a.metric(
+            "Average combined score",
+            f"{average:.2f}"
         )
 
-        if numeric_stats.empty:
-            st.info(
-                "The available results do not contain "
-                "numeric scores for this chart."
-            )
+        b.metric(
+            "Highest combined score",
+            f"{highest:.2f}"
+        )
+
+        c.metric(
+            "Lowest combined score",
+            f"{lowest:.2f}"
+        )
+
+        fig = px.histogram(
+            numeric,
+            x="Total Score",
+            nbins=15,
+            title="Combined score distribution"
+        )
+
+        st.plotly_chart(
+            fig,
+            use_container_width=True
+        )
+
+        st.subheader("Completed match records")
+
+        st.dataframe(
+            numeric[
+                [
+                    "Competition",
+                    "Event",
+                    "Home",
+                    "Away",
+                    "Home Score",
+                    "Away Score",
+                    "Total Score",
+                    "Date"
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True
+        )
+
+
+# ==========================================
+# DAILY AI ANALYSIS
+# ==========================================
+
+elif page == "Daily AI Analysis":
+
+    st.subheader("Daily sports analysis")
+
+    today = now().date()
+
+    st.write(
+        f"Date: {today.strftime('%d %B %Y')}"
+    )
+
+    all_matches = []
+    failed_feeds = []
+
+    progress = st.progress(0)
+
+    names = list(ALL_COMPETITIONS.keys())
+
+    for index, name in enumerate(names):
+
+        comp_path = ALL_COMPETITIONS[name]
+
+        if name == competition:
+            comp_df = df
+            comp_error = error
         else:
-            average_score = numeric_stats[
-                "Total Score"
-            ].mean()
-
-            highest_score = numeric_stats[
-                "Total Score"
-            ].max()
-
-            lowest_score = numeric_stats[
-                "Total Score"
-            ].min()
-
-            a, b, c = st.columns(3)
-
-            a.metric(
-                "Average combined score",
-                f"{average_score:.2f}"
+            comp_df, comp_error = load_competition(
+                name,
+                comp_path
             )
 
-            b.metric(
-                "Highest combined score",
-                f"{highest_score:.2f}"
+        if comp_error:
+            failed_feeds.append(name)
+
+        if not comp_df.empty:
+
+            today_df = comp_df[
+                comp_df["Date"].notna()
+            ]
+
+            today_df = today_df[
+                today_df["Date"].apply(
+                    lambda value: value.date() == today
+                )
+            ]
+
+            for _, match in today_df.iterrows():
+                all_matches.append(
+                    (name, match, comp_df)
+                )
+
+        progress.progress(
+            (index + 1) / len(names)
+        )
+
+    progress.empty()
+
+    if failed_feeds:
+        st.caption(
+            "Feeds with errors: "
+            + ", ".join(failed_feeds)
+        )
+
+    if not all_matches:
+
+        st.info(
+            "No matches dated today were returned "
+            "by the available data feeds."
+        )
+
+    else:
+
+        st.success(
+            f"{len(all_matches)} matches found today."
+        )
+
+        for name, match, comp_df in all_matches:
+
+            st.markdown("---")
+
+            st.markdown(
+                f"### {name}: {match['Home']} vs {match['Away']}"
             )
 
-            c.metric(
-                "Lowest combined score",
-                f"{lowest_score:.2f}"
-            )
+            analyse_match(match, comp_df)
 
-            fig = px.histogram(
-                numeric_stats,
-                x="Total Score",
-                title="Distribution of combined match scores",
-                nbins=15
-            )
 
-            st.plotly_chart(
-                fig,
-                use_container_width=True
-            )
+# ==========================================
+# FOOTER
+# ==========================================
 
-            st.subheader("Completed match dataset")
+st.markdown("---")
 
-            st.dataframe(
-                numeric_stats[
-                    [
-                        "Competition",
-                    
+st.caption(
+    "SportyClaw AI | Sports statistics and educational analysis"
+)
+
+st.caption(
+    "Match data availability depends on the external ESPN feeds."
+)
+
