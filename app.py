@@ -96,11 +96,14 @@ if page == "Add Match":
                     "B Points Won": points_b
                 }
 
-             try:
+            
+            try:
                 st.session_state.matches = save_match(new_match)
                 st.success("Match saved permanently to your private GitHub repository!")
             except Exception as e:
-                st.error(f"Could not save match: {e}")
+                st.error(f"Could not save match: {e}") 
+
+
 elif page == "Dashboard":
     st.header("📊 Dashboard")
 
