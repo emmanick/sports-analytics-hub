@@ -61,9 +61,11 @@ def save_match(new_match):
         [current, pd.DataFrame([new_match])],
         ignore_index=True
     )
+  
     def fetch_yesterday_results():
     url = "https://api.tabletennisapi.com/v1/results/yesterday"
 
+    
     headers = {
         "Authorization": f"Bearer {st.secrets['TABLE_TENNIS_API_KEY']}",
         "Accept": "application/json"
