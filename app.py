@@ -166,13 +166,14 @@ elif page == "Fixtures":
         if st.button("🔄 Load Latest Matches"):
             st.cache_data.clear()
 
+        
         try:
             with st.spinner("Loading matches..."):
                 matches = load_matches(
                     sport_options[selected_sport]
                 )
 
-                        if matches:
+            if matches:
                 st.success(f"Loaded {len(matches)} matches")
 
                 for match in matches:
@@ -184,6 +185,16 @@ elif page == "Fixtures":
                         st.markdown("**VS**")
                         st.markdown(f"### ✈️ {away}")
 
+            else:
+                st.info("No matches returned right now.")
+
+            st.markdown(
+                "[Powered by SportScore](https://sportscore.com/)"
+            )
+
+        except Exception as e:
+            st.error(f"Data connection error: {e}")
+            
             else:
                 st.info("No matches returned right now.")
 
