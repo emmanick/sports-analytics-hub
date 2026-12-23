@@ -684,13 +684,13 @@ def show_matches(data):
 
                 a, b = st.columns(2)
 
-                a.write("Sport:", match["Sport"])
-                a.write("Venue:", match["Venue"])
-                a.write("City:", match["City"])
+                a.write(f"Sport: {match['Sport']}")
+a.write(f"Venue: {match['Venue']}")
+a.write(f"City: {match['City']}")
 
-                b.write("Round:", match["Round"])
-                b.write("Status:", match["Status"])
-                b.write("Source:", match["Source"])
+b.write(f"Round: {match['Round']}")
+b.write(f"Status: {match['Status']}")
+b.write(f"Source: {match['Source']}")
 
 
 def loaded_team_games(data, team_name):
