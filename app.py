@@ -123,7 +123,7 @@ st.caption("Worldwide Sports Performance Analysis")
 if "matches" not in st.session_state:
     try:
         st.session_state.matches = load_matches()
-    except Exception as e:
+        except Exception as e:
         st.error(f"Could not load saved match data: {e}")
         st.stop()
 
