@@ -173,13 +173,16 @@ elif page == "Fixtures":
                 )
 
             if matches:
-                df = pd.json_normalize(matches)
                 st.success(f"Loaded {len(matches)} matches")
-                st.dataframe(
-                    df,
-                    use_container_width=True,
-                    hide_index=True
-                )
+
+for match in matches:
+    home = match.get("home", "Home")
+    away = match.get("away", "Away")
+
+    with st.container(border=True):
+        st.markdown(f"### 🏠 {home}")
+        st.markdown("**VS**")
+        st.markdown(f"### ✈️ {away}")
             else:
                 st.info("No matches returned right now.")
 
