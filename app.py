@@ -116,10 +116,17 @@ if "matches" not in st.session_state:
         st.stop()
 
 st.sidebar.title("Navigation")
+
 page = st.sidebar.radio(
     "Choose Section",
-  
-["Dashboard", "Add Match", "Automatic Results", "Player Analysis", "Player Comparison"]
+    [
+        "Dashboard",
+        "Add Match",
+        "Automatic Results",
+        "Player Analysis",
+        "Player Comparison"
+    ]
+)
 
 st.sidebar.caption("Table Tennis Analytics")
     
