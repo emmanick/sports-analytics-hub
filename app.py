@@ -821,7 +821,7 @@ elif page == "Statistics":
                 use_container_width=True
             )
 
-            st.dataframe(
+            st.dataframe(]
                 results[
                     [
                         "Competition",
