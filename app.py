@@ -24,12 +24,11 @@ st.title("🏆 SPORTS ANALYTICS HUB")
 st.caption("Worldwide Sports Performance Analysis")
 
 if "matches" not in st.session_state:
-    st.session_state.matches = pd.DataFrame(columns=[
-        "Date", "Country", "Competition / League",
-        "Format", "Player A", "Player B",
-        "A Sets Won", "B Sets Won",
-        "A Points Won", "B Points Won"
-    ])
+    try:
+        st.session_state.matches = load_matches()
+    except Exception as e:
+        st.error(f"Could not load saved match data: {e}")
+        st.stop()
 
 st.sidebar.title("Navigation")
 page = st.sidebar.radio(
@@ -97,12 +96,11 @@ if page == "Add Match":
                     "B Points Won": points_b
                 }
 
-                st.session_state.matches = pd.concat([
-                    st.session_state.matches,
-                    pd.DataFrame([new_match])
-                ], ignore_index=True)
-
-                st.success("Match saved successfully!")
+                try:
+    st.session_state.matches = save_match(new_match)
+    st.success("Match saved permanently to your private GitHub repository!")
+except Exception as e:
+    st.error(f"Could not save match: {e}")
 
 elif page == "Dashboard":
     st.header("📊 Dashboard")
