@@ -689,12 +689,23 @@ competition_filter = st.sidebar.multiselect(
     default=list(COMPETITIONS.keys())
 )
 
-if not df.empty:
-    filtered = df[
-        df["Competition"].isin(competition_filter)
-    ].copy()
+if all_matches:
+    df = pd.DataFrame(all_matches)
 else:
-    filtered = pd.DataFrame()
+    df = pd.DataFrame(columns=[
+        "ID",
+        "Sport",
+        "Competition",
+        "Date",
+        "Home",
+        "Away",
+        "Home ID",
+        "Away ID",
+        "Home Score",
+        "Away Score",
+        "Status",
+        "Venue"
+    ])
 
 
 # =====================================================
