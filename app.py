@@ -23,7 +23,6 @@ SPORTS = [
     "Football",
     "Basketball",
     "Tennis",
-    "Table Tennis",
     "NHL Ice Hockey"
 ]
 
