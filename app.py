@@ -195,12 +195,7 @@ elif page == "Fixtures":
         except Exception as e:
             st.error(f"Data connection error: {e}")
             
-            else:
-                st.info("No matches returned right now.")
-
-        except Exception as e:
-            st.error(f"Data connection error: {e}")
-
+            
     else:
         st.warning(
             "Table Tennis data connection has not been added yet."
