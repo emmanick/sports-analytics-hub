@@ -61,6 +61,18 @@ def save_match(new_match):
         [current, pd.DataFrame([new_match])],
         ignore_index=True
     )
+
+    github_request(
+        "PUT",
+        {
+            "message": "Add new table tennis match",
+            "content": base64.b64encode(
+                updated.to_csv(index=False).encode()
+            ).decode()
+        }
+    )
+
+    return updated
 def fetch_yesterday_results():
     url = "https://api.tabletennisapi.com/v1/results/yesterday"
 
