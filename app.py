@@ -72,30 +72,86 @@ if page == "Dashboard":
     )
 
 
-elif page == "Fixtures":
-    st.title("🌍 Worldwide Live Fixtures")
 
-    sport_options = {
-        "Football": "football",
-        "Basketball": "basketball",
-        "Tennis": "tennis"
-    }
+elif page == "Fixtures":
+    st.title("🌍 Worldwide Fixtures")
 
     selected_sport = st.selectbox(
         "Choose Sport",
-        ["Football", "Basketball", "Tennis",
-         "Table Tennis", "NHL Ice Hockey"]
+        [
+            "Football",
+            "Basketball",
+            "Tennis",
+            "Table Tennis",
+            "NHL Ice Hockey"
+        ]
     )
 
-    if selected_sport not in sport_options:
-        st.warning(
-            "A verified live data source for this sport "
-            "has not been connected yet."
-        )
+    if selected_sport == "NHL Ice Hockey":
 
-    else:
-        if st.button("🔄 Load Latest Matches"):
+        @st.cache_data(ttl=300)
+        def load_nhl_matches():
+            url = "https://api-web.nhle.com/v1/schedule/now"
+            response = requests.get(url, timeout=20)
+            response.raise_for_status()
+            return response.json()
+
+        if st.button("🔄 Load NHL Matches"):
             st.cache_data.clear()
+
+        try:
+            with st.spinner("Loading NHL schedule..."):
+                data = load_nhl_matches()
+
+            games = []
+
+            for day in data.get("gameWeek", []):
+                for game in day.get("games", []):
+                    away = game.get("awayTeam", {})
+                    home = game.get("homeTeam", {})
+
+                    away_name = (
+                        away.get("commonName", {}).get("default")
+                        or away.get("abbrev", "Away")
+                    )
+
+                    home_name = (
+                        home.get("commonName", {}).get("default")
+                        or home.get("abbrev", "Home")
+                    )
+
+                    games.append({
+                        "Date": game.get("gameDate", ""),
+                        "Away Team": away_name,
+                        "Away Score": away.get("score", ""),
+                        "Home Team": home_name,
+                        "Home Score": home.get("score", ""),
+                        "Status": game.get("gameState", "")
+                    })
+
+            if games:
+                df = pd.DataFrame(games)
+                st.success(f"Loaded {len(df)} NHL games")
+                st.dataframe(
+                    df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+            else:
+                st.info("No NHL games found in this schedule.")
+
+            st.caption("NHL schedule data. Feed may change.")
+
+        except Exception as e:
+            st.error(f"NHL connection error: {e}")
+
+    elif selected_sport in ["Football", "Basketball", "Tennis"]:
+
+        sport_options = {
+            "Football": "football",
+            "Basketball": "basketball",
+            "Tennis": "tennis"
+        }
 
         @st.cache_data(ttl=300)
         def load_matches(sport):
@@ -106,43 +162,38 @@ elif page == "Fixtures":
                 timeout=20
             )
             response.raise_for_status()
-            data = response.json()
-            return data.get("matches", [])
+            return response.json().get("matches", [])
+
+        if st.button("🔄 Load Latest Matches"):
+            st.cache_data.clear()
 
         try:
-            with st.spinner("Loading real sports data..."):
+            with st.spinner("Loading matches..."):
                 matches = load_matches(
                     sport_options[selected_sport]
                 )
 
             if matches:
-                st.success(
-                    f"Loaded {len(matches)} matches"
-                )
-
                 df = pd.json_normalize(matches)
-
+                st.success(f"Loaded {len(matches)} matches")
                 st.dataframe(
                     df,
                     use_container_width=True,
                     hide_index=True
                 )
-
-                st.caption(
-                    "Data provided by SportScore"
-                )
-
             else:
                 st.info("No matches returned right now.")
 
-        except requests.exceptions.RequestException as e:
-            st.error(f"Data connection error: {e}")
+            st.markdown(
+                "[Powered by SportScore](https://sportscore.com/)"
+            )
 
         except Exception as e:
-            st.error(f"Could not process match data: {e}")
+            st.error(f"Data connection error: {e}")
 
-        st.markdown(
-            '[Powered by SportScore](https://sportscore.com/)'
+    else:
+        st.warning(
+            "Table Tennis data connection has not been added yet."
         )
         
 
