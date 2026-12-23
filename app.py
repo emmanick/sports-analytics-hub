@@ -118,11 +118,30 @@ if "matches" not in st.session_state:
 st.sidebar.title("Navigation")
 page = st.sidebar.radio(
     "Choose Section",
-    ["Dashboard", "Add Match", "Player Analysis", "Player Comparison"]
-)
+  
+["Dashboard", "Add Match", "Automatic Results", "Player Analysis", "Player Comparison"]
 
 st.sidebar.caption("Table Tennis Analytics")
+    
+if page == "Automatic Results":
+    st.header("🌍 Automatic Table Tennis Results")
 
+    st.write("Fetch completed matches from the data provider.")
+
+    if st.button("Fetch Yesterday's Results"):
+        try:
+            with st.spinner("Fetching results..."):
+                results = fetch_yesterday_results()
+
+            st.success(f"Retrieved {len(results)} records.")
+
+            if results:
+                st.json(results)
+            else:
+                st.info("No results were returned.")
+
+        except Exception as e:
+            st.error(f"Could not fetch results: {e}")
 if page == "Add Match":
     st.header("➕ Enter Completed Match")
 
