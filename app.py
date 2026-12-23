@@ -128,24 +128,25 @@ elif page == "Fixtures":
                         "Status": game.get("gameState", "")
                     })
 
-                    if games:
-                        st.success(f"Loaded {len(games)} NHL games")
+                                if games:
+                st.success(f"Loaded {len(games)} NHL games")
 
-            for game in games:
-                away_score = game.get("Away Score")
-                home_score = game.get("Home Score")
+                for game in games:
+                    away_score = game.get("Away Score")
+                    home_score = game.get("Home Score")
 
-                away_score = "—" if away_score is None or away_score == "" else away_score
-                home_score = "—" if home_score is None or home_score == "" else home_score
+                    away_score = "—" if away_score is None or away_score == "" else away_score
+                    home_score = "—" if home_score is None or home_score == "" else home_score
 
-                with st.container(border=True):
-                    st.caption(f"📅 {game['Date']} | {game['Status']}")
-                    st.markdown(f"### ✈️ {game['Away Team']} — {away_score}")
-                    st.markdown("**VS**")
-                    st.markdown(f"### 🏠 {game['Home Team']} — {home_score}")
+                    with st.container(border=True):
+                        st.caption(f"📅 {game['Date']} | {game['Status']}")
+                        st.markdown(f"### ✈️ {game['Away Team']} — {away_score}")
+                        st.markdown("**VS**")
+                        st.markdown(f"### 🏠 {game['Home Team']} — {home_score}")
 
-        else:
-            st.info("No NHL games found in this schedule.")
+            else:
+                st.info("No NHL games found in this schedule.")
+
             st.caption("NHL schedule data. Feed may change.")
 
         except Exception as e:
