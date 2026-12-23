@@ -2,14 +2,8 @@
 import streamlit as st
 import requests
 import pandas as pd
-import numpy as np
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
-# =====================================================
-# SPORTYCLAW AI
-# =====================================================
 
 st.set_page_config(
     page_title="SportyClaw AI",
@@ -17,348 +11,459 @@ st.set_page_config(
     layout="wide"
 )
 
-LAGOS = ZoneInfo("Africa/Lagos")
-
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
 ESPN_V2 = "https://site.api.espn.com/apis/v2/sports"
+LAGOS = "Africa/Lagos"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 SportyClawAI"
+}
 
 COMPETITIONS = {
-    "Premier League": "soccer/eng.1",
-    "La Liga": "soccer/esp.1",
-    "Bundesliga": "soccer/ger.1",
-    "Serie A": "soccer/ita.1",
-    "Ligue 1": "soccer/fra.1",
-    "NBA": "basketball/nba",
-    "NCAA Basketball": "basketball/mens-college-basketball",
-    "NHL": "hockey/nhl"
+    "Premier League": {
+        "sport": "Football",
+        "path": "soccer/eng.1"
+    },
+    "La Liga": {
+        "sport": "Football",
+        "path": "soccer/esp.1"
+    },
+    "Bundesliga": {
+        "sport": "Football",
+        "path": "soccer/ger.1"
+    },
+    "Serie A": {
+        "sport": "Football",
+        "path": "soccer/ita.1"
+    },
+    "Ligue 1": {
+        "sport": "Football",
+        "path": "soccer/fra.1"
+    },
+    "NBA": {
+        "sport": "Basketball",
+        "path": "basketball/nba"
+    },
+    "NCAA Basketball": {
+        "sport": "Basketball",
+        "path": "basketball/mens-college-basketball"
+    },
+    "NHL": {
+        "sport": "Ice Hockey",
+        "path": "hockey/nhl"
+    }
 }
 
 BASKETBALL = ["NBA", "NCAA Basketball"]
 
-st.title("🐾 SPORTYCLAW AI")
-st.caption("Sports statistics and match analysis")
+# ---------------- BASIC HELPERS ----------------
 
-
-# =====================================================
-# HTTP REQUESTS
-# =====================================================
-
-def get_json(url, params=None, timeout=12):
+def safe_num(value):
     try:
-        response = requests.get(
-            url,
-            params=params,
-            headers={"User-Agent": "SportyClawAI/1.0"},
-            timeout=timeout
-        )
-        response.raise_for_status()
-        return response.json(), None
-    except Exception as error:
-        return None, str(error)
+        if value in (None, ""):
+            return None
+        return float(value)
+    except (ValueError, TypeError):
+        return None
 
 
-def parse_date(value):
+def safe_text(value, default="Not available"):
+    if value is None or value == "":
+        return default
+    return str(value)
+
+
+def local_time(value):
     if not value:
-        return None
+        return "Not available"
 
     try:
-        dt = datetime.fromisoformat(
-            value.replace("Z", "+00:00")
+        return (
+            pd.to_datetime(value, utc=True)
+            .tz_convert(LAGOS)
+            .strftime("%d %b %Y, %I:%M %p")
+            + " WAT"
         )
-
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-
-        return dt.astimezone(LAGOS)
     except Exception:
-        return None
+        return str(value)
 
 
-# =====================================================
-# MATCH STATUS
-# =====================================================
+def get_json(url, params=None, timeout=20):
+    response = requests.get(
+        url,
+        headers=HEADERS,
+        params=params or {},
+        timeout=timeout
+    )
+    response.raise_for_status()
+    return response.json()
 
-def get_status(event):
-    status = (
-        event.get("status", {})
-        .get("type", {})
+
+def classify_status(status):
+    status = status or {}
+    stype = status.get("type") or {}
+
+    description = (
+        stype.get("description")
+        or stype.get("detail")
+        or stype.get("name")
+        or "Unknown"
     )
 
-    name = status.get("name", "").lower()
+    state = str(stype.get("state", "")).lower()
+    raw = description.lower()
 
-    if status.get("completed") or "final" in name:
-        return "Finished"
+    if stype.get("completed") or state == "post":
+        category = "Finished"
+    elif state == "in" or any(
+        x in raw for x in [
+            "live", "in progress", "halftime",
+            "half time", "quarter", "overtime",
+            "period"
+        ]
+    ):
+        category = "Live"
+    else:
+        category = "Upcoming"
 
-    if "progress" in name or "in progress" in name:
-        return "Live"
-
-    if "scheduled" in name or "pre" in name:
-        return "Upcoming"
-
-    return status.get("description", "Unknown")
+    return description, category
 
 
-# =====================================================
-# EXTRACT MATCH INFORMATION
-# =====================================================
+def parse_event(event, competition):
+    competitions = event.get("competitions") or []
 
-def extract_event(event, competition):
-    try:
-        competitions = event.get("competitions", [])
-
-        if not competitions:
-            return None
-
-        comp = competitions[0]
-        competitors = comp.get("competitors", [])
-
-        home = None
-        away = None
-
-        for item in competitors:
-            if item.get("homeAway") == "home":
-                home = item
-            elif item.get("homeAway") == "away":
-                away = item
-
-        if home is None or away is None:
-            return None
-
-        home_team = home.get("team", {})
-        away_team = away.get("team", {})
-
-        def score_value(value):
-            try:
-                return float(value) if value is not None else None
-            except (ValueError, TypeError):
-                return None
-
-        venue = comp.get("venue", {}).get(
-            "fullName", "Not supplied"
-        )
-
-        return {
-            "ID": str(event.get("id", "")),
-            "Competition": competition,
-            "Date": parse_date(event.get("date")),
-            "Home": home_team.get("displayName", "Home"),
-            "Away": away_team.get("displayName", "Away"),
-            "Home ID": str(home_team.get("id", "")),
-            "Away ID": str(away_team.get("id", "")),
-            "Home Score": score_value(home.get("score")),
-            "Away Score": score_value(away.get("score")),
-            "Status": get_status(event),
-            "Venue": venue
-        }
-
-    except Exception:
+    if not competitions:
         return None
 
+    game = competitions[0]
+    competitors = game.get("competitors") or []
 
-# =====================================================
-# FIXTURE FEED
-# =====================================================
+    home = next(
+        (x for x in competitors if x.get("homeAway") == "home"),
+        None
+    )
 
-@st.cache_data(ttl=300, show_spinner=False)
-def get_competition_matches(name, path):
-    now = datetime.now(timezone.utc)
+    away = next(
+        (x for x in competitors if x.get("homeAway") == "away"),
+        None
+    )
 
-    start = now - timedelta(days=2)
-    end = now + timedelta(days=10)
+    if not home or not away:
+        if len(competitors) >= 2:
+            home = competitors[0]
+            away = competitors[1]
+        else:
+            return None
 
-    params = {
-        "dates": (
-            start.strftime("%Y%m%d")
-            + "-"
-            + end.strftime("%Y%m%d")
+    home_team = home.get("team") or {}
+    away_team = away.get("team") or {}
+
+    status, category = classify_status(
+        game.get("status") or event.get("status")
+    )
+
+    venue = game.get("venue") or {}
+    address = venue.get("address") or {}
+
+    def record(team):
+        records = team.get("records") or []
+        if records:
+            return records[0].get("summary", "")
+        return ""
+
+    return {
+        "ID": str(event.get("id", "")),
+        "Competition": competition,
+        "Sport": COMPETITIONS[competition]["sport"],
+        "Home": safe_text(
+            home_team.get("displayName") or home_team.get("name"),
+            "Unknown"
         ),
-        "limit": 500
+        "Away": safe_text(
+            away_team.get("displayName") or away_team.get("name"),
+            "Unknown"
+        ),
+        "Home ID": str(home_team.get("id", "")),
+        "Away ID": str(away_team.get("id", "")),
+        "Home Score": safe_num(home.get("score")),
+        "Away Score": safe_num(away.get("score")),
+        "Home Record": record(home),
+        "Away Record": record(away),
+        "Date": event.get("date", ""),
+        "Status": status,
+        "Category": category,
+        "Venue": safe_text(venue.get("fullName")),
+        "City": safe_text(address.get("city")),
+        "Country": safe_text(address.get("country")),
+        "Round": safe_text(
+            (event.get("season") or {}).get("name")
+        ),
+        "Source": "ESPN"
     }
 
-    if name == "NCAA Basketball":
-        params["groups"] = "50"
 
+# ---------------- ESPN MATCH LOADING ----------------
+
+@st.cache_data(ttl=180, show_spinner=False)
+def get_competition_matches(competition):
+
+    path = COMPETITIONS[competition]["path"]
     url = f"{ESPN}/{path}/scoreboard"
 
-    data, error = get_json(url, params)
+    matches = {}
+    errors = []
 
-    if error or not data:
-        return [], error or "No data returned"
+    today = datetime.now(timezone.utc).date()
 
-    matches = []
+    # First request: ESPN's default upcoming/live scoreboard.
+    try:
+        data = get_json(url, {"limit": 500})
 
-    for event in data.get("events", []):
-        match = extract_event(event, name)
+        for event in data.get("events") or []:
+            parsed = parse_event(event, competition)
 
-        if match:
-            matches.append(match)
+            if parsed:
+                matches[parsed["ID"]] = parsed
 
-    return matches, None
+    except Exception as exc:
+        errors.append("Default scoreboard: " + str(exc)[:120])
+
+    # Additional date requests to collect recent results.
+    # Basketball receives a wider date window.
+    if competition in BASKETBALL:
+        offsets = range(-7, 3)
+    else:
+        offsets = range(-3, 2)
+
+    for offset in offsets:
+        day = today + timedelta(days=offset)
+
+        try:
+            data = get_json(
+                url,
+                {
+                    "dates": day.strftime("%Y%m%d"),
+                    "limit": 500
+                }
+            )
+
+            for event in data.get("events") or []:
+                parsed = parse_event(event, competition)
+
+                if parsed:
+                    matches[parsed["ID"]] = parsed
+
+        except Exception as exc:
+            errors.append(
+                f"{day}: {str(exc)[:100]}"
+            )
+
+    result = list(matches.values())
+
+    if result:
+        return result, errors
+
+    return [], errors
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=240, show_spinner=False)
 def load_all_matches():
-    matches = []
+
+    all_matches = []
     health = {}
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=8) as executor:
+
         jobs = {
             executor.submit(
                 get_competition_matches,
-                name,
-                path
+                name
             ): name
-            for name, path in COMPETITIONS.items()
+            for name in COMPETITIONS
         }
 
-        for job in as_completed(jobs):
-            name = jobs[job]
+        for future in as_completed(jobs):
+
+            name = jobs[future]
 
             try:
-                found, error = job.result()
-                matches.extend(found)
+                games, errors = future.result()
+                all_matches.extend(games)
 
-                health[name] = {
-                    "status": "Working" if found else "No matches returned",
-                    "count": len(found),
-                    "error": error or ""
-                }
+                if games and errors:
+                    health[name] = (
+                        f"Partial: {len(games)} matches; "
+                        f"{len(errors)} requests failed"
+                    )
 
-            except Exception as error:
-                health[name] = {
-                    "status": "Failed",
-                    "count": 0,
-                    "error": str(error)
-                }
+                elif games:
+                    health[name] = (
+                        f"Responded: {len(games)} matches"
+                    )
 
-    return matches, health
+                elif errors:
+                    health[name] = (
+                        "Unavailable: " + errors[0]
+                    )
 
+                else:
+                    health[name] = "Responded: 0 matches"
 
-# =====================================================
-# BASKETBALL HISTORICAL RESULTS
-# =====================================================
+            except Exception as exc:
+                health[name] = (
+                    "Unavailable: " + str(exc)[:150]
+                )
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def get_basketball_history(name):
-    path = COMPETITIONS[name]
+    # Remove duplicate event records.
+    unique = {}
 
-    now = datetime.now(timezone.utc)
-    start = now - timedelta(days=180)
-
-    ranges = []
-    cursor = start
-
-    while cursor < now:
-        end = min(
-            cursor + timedelta(days=29),
-            now
+    for match in all_matches:
+        key = (
+            match["Competition"],
+            match["ID"]
         )
+        unique[key] = match
 
-        ranges.append((
-            cursor.strftime("%Y%m%d"),
-            end.strftime("%Y%m%d")
-        ))
-
-        cursor = end + timedelta(days=1)
-
-    def fetch_range(date_range):
-        first, last = date_range
-
-        params = {
-            "dates": f"{first}-{last}",
-            "limit": 500
-        }
-
-        if name == "NCAA Basketball":
-            params["groups"] = "50"
-
-        data, error = get_json(
-            f"{ESPN}/{path}/scoreboard",
-            params,
-            timeout=15
-        )
-
-        if error or not data:
-            return []
-
-        found = []
-
-        for event in data.get("events", []):
-            match = extract_event(event, name)
-
-            if not match:
-                continue
-
-            if match["Status"] != "Finished":
-                continue
-
-            if (
-                match["Home Score"] is None
-                or match["Away Score"] is None
-            ):
-                continue
-
-            found.append(match)
-
-        return found
-
-    results = []
-
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        jobs = [
-            executor.submit(fetch_range, item)
-            for item in ranges
-        ]
-
-        for job in as_completed(jobs):
-            try:
-                results.extend(job.result())
-            except Exception:
-                pass
-
-    unique = {
-        match["ID"]: match
-        for match in results
-    }
-
-    return list(unique.values())
+    return list(unique.values()), health
 
 
-# =====================================================
-# TEAM STATISTICS AND SCORE MODEL
-# =====================================================
+# ---------------- TEAM HISTORY ----------------
 
-def team_history_stats(history, team_id):
+@st.cache_data(ttl=600, show_spinner=False)
+def get_team_history(competition, team_id):
+
+    path = COMPETITIONS[competition]["path"]
+
+    url = (
+        f"{ESPN}/{path}/teams/"
+        f"{team_id}/schedule"
+    )
+
+    data = get_json(url, {"limit": 1000})
+
     games = []
 
-    for match in history:
-        if match["Home ID"] == team_id:
-            scored = match["Home Score"]
-            conceded = match["Away Score"]
+    for event in data.get("events") or []:
 
-        elif match["Away ID"] == team_id:
-            scored = match["Away Score"]
-            conceded = match["Home Score"]
+        parsed = parse_event(event, competition)
 
-        else:
+        if not parsed:
             continue
 
-        if scored is None or conceded is None:
+        if parsed["Category"] != "Finished":
             continue
 
-        games.append({
-            "scored": scored,
-            "conceded": conceded,
-            "date": match["Date"]
-        })
+        home_score = parsed["Home Score"]
+        away_score = parsed["Away Score"]
 
-    games.sort(
-        key=lambda x: (
-            x["date"]
-            or datetime.min.replace(tzinfo=LAGOS)
-        ),
+        if home_score is None or away_score is None:
+            continue
+
+        if parsed["Home ID"] == str(team_id):
+            games.append({
+                "Date": parsed["Date"],
+                "Opponent": parsed["Away"],
+                "Scored": home_score,
+                "Conceded": away_score
+            })
+
+        elif parsed["Away ID"] == str(team_id):
+            games.append({
+                "Date": parsed["Date"],
+                "Opponent": parsed["Home"],
+                "Scored": away_score,
+                "Conceded": home_score
+            })
+
+    return sorted(
+        games,
+        key=lambda x: x["Date"] or "",
         reverse=True
     )
+
+
+def team_games_loaded(matches, team_name):
+
+    games = []
+
+    for match in matches:
+
+        if match["Category"] != "Finished":
+            continue
+
+        home_score = match["Home Score"]
+        away_score = match["Away Score"]
+
+        if home_score is None or away_score is None:
+            continue
+
+        if match["Home"].lower() == team_name.lower():
+
+            games.append({
+                "Date": match["Date"],
+                "Opponent": match["Away"],
+                "Scored": home_score,
+                "Conceded": away_score
+            })
+
+        elif match["Away"].lower() == team_name.lower():
+
+            games.append({
+                "Date": match["Date"],
+                "Opponent": match["Home"],
+                "Scored": away_score,
+                "Conceded": home_score
+            })
+
+    return sorted(
+        games,
+        key=lambda x: x["Date"] or "",
+        reverse=True
+    )
+    
+# ---------------- BASKETBALL SCORE MODEL ----------------
+
+def calculate_projection(home_history, away_history):
+
+    if len(home_history) < 2 or len(away_history) < 2:
+        return None
+
+    home_scored = sum(
+        x["Scored"] for x in home_history[:10]
+    ) / min(len(home_history), 10)
+
+    home_conceded = sum(
+        x["Conceded"] for x in home_history[:10]
+    ) / min(len(home_history), 10)
+
+    away_scored = sum(
+        x["Scored"] for x in away_history[:10]
+    ) / min(len(away_history), 10)
+
+    away_conceded = sum(
+        x["Conceded"] for x in away_history[:10]
+    ) / min(len(away_history), 10)
+
+    expected_home = (
+        home_scored + away_conceded
+    ) / 2
+
+    expected_away = (
+        away_scored + home_conceded
+    ) / 2
+
+    return {
+        "Home Expected": round(expected_home, 1),
+        "Away Expected": round(expected_away, 1),
+        "Total Expected": round(
+            expected_home + expected_away, 1
+        ),
+        "Home Average": round(home_scored, 1),
+        "Away Average": round(away_scored, 1)
+    }
+
+
+def team_history_stats(games):
 
     if not games:
         return None
@@ -366,156 +471,238 @@ def team_history_stats(history, team_id):
     recent = games[:5]
 
     return {
-        "games": len(games),
-        "season_scored": float(np.mean([
-            x["scored"] for x in games
-        ])),
-        "season_conceded": float(np.mean([
-            x["conceded"] for x in games
-        ])),
-        "recent_scored": float(np.mean([
-            x["scored"] for x in recent
-        ])),
-        "recent_conceded": float(np.mean([
-            x["conceded"] for x in recent
-        ])),
-        "recent_count": len(recent)
+        "Played": len(games),
+        "Recent Games": len(recent),
+        "Scoring Average": round(
+            sum(x["Scored"] for x in recent) / len(recent), 2
+        ),
+        "Conceding Average": round(
+            sum(x["Conceded"] for x in recent) / len(recent), 2
+        ),
+        "Wins": sum(
+            1 for x in recent
+            if x["Scored"] > x["Conceded"]
+        ),
+        "Losses": sum(
+            1 for x in recent
+            if x["Scored"] < x["Conceded"]
+        )
     }
 
 
-def calculate_projection(name, match, history):
-    home = team_history_stats(
-        history,
-        match["Home ID"]
+# ---------------- MATCH SUMMARY ----------------
+
+def get_match_summary(match):
+
+    competition = match["Competition"]
+
+    path = COMPETITIONS[competition]["path"]
+
+    url = (
+        f"{ESPN}/{path}/summary"
     )
 
-    away = team_history_stats(
-        history,
-        match["Away ID"]
+    try:
+        data = get_json(
+            url,
+            {"event": match["ID"]},
+            timeout=15
+        )
+
+        return data, None
+
+    except Exception as exc:
+        return None, str(exc)
+
+
+def display_match_details(match):
+
+    st.subheader(
+        f'{match["Home"]} vs {match["Away"]}'
     )
 
-    if home is None or away is None:
-        return None, "Historical data is missing for one or both teams."
+    st.write("Competition:", match["Competition"])
+    st.write("Sport:", match["Sport"])
+    st.write("Date:", local_time(match["Date"]))
+    st.write("Status:", match["Status"])
+    st.write("Venue:", match["Venue"])
+    st.write("Location:", match["City"], match["Country"])
 
-    if home["games"] < 3 or away["games"] < 3:
-        return None, "At least 3 completed games per team are required."
+    c1, c2 = st.columns(2)
 
-    home_attack = (
-        0.65 * home["season_scored"]
-        + 0.35 * home["recent_scored"]
+    c1.metric(
+        match["Home"],
+        "—" if match["Home Score"] is None
+        else int(match["Home Score"])
     )
 
-    away_attack = (
-        0.65 * away["season_scored"]
-        + 0.35 * away["recent_scored"]
+    c2.metric(
+        match["Away"],
+        "—" if match["Away Score"] is None
+        else int(match["Away Score"])
     )
 
-    home_defence = (
-        0.65 * home["season_conceded"]
-        + 0.35 * home["recent_conceded"]
+    st.write(
+        "Recent records:",
+        match["Home Record"],
+        "vs",
+        match["Away Record"]
     )
 
-    away_defence = (
-        0.65 * away["season_conceded"]
-        + 0.35 * away["recent_conceded"]
-    )
+    if st.button(
+        "Load detailed match summary",
+        key="summary_" + match["ID"]
+    ):
 
-    advantage = 1.5 if name == "NBA" else 2.0
+        with st.spinner("Loading match information..."):
 
-    home_score = (
-        (home_attack + away_defence) / 2
-    ) + advantage
+            data, error = get_match_summary(match)
 
-    away_score = (
-        (away_attack + home_defence) / 2
-    )
-
-    return {
-        "home_score": round(home_score),
-        "away_score": round(away_score),
-        "home_stats": home,
-        "away_stats": away
-    }, None
-
-
-# =====================================================
-# MATCH DETAILS AND DISPLAY
-# =====================================================
-
-@st.cache_data(ttl=600, show_spinner=False)
-def get_match_summary(competition, event_id):
-    path = COMPETITIONS[competition]
-
-    return get_json(
-        f"{ESPN}/{path}/summary",
-        {"event": event_id},
-        timeout=10
-    )
-
-
-def show_matches(matches):
-    if not matches:
-        st.info("No matches found.")
-        return
-
-    for match in matches:
-        with st.container(border=True):
-            st.markdown(
-                f"### {match['Home']} vs {match['Away']}"
+        if error:
+            st.warning(
+                "Detailed summary unavailable: " + error
             )
 
-            a, b, c = st.columns(3)
+        elif data:
 
-            a.write(match["Competition"])
-            b.write(match["Status"])
+            boxscore = data.get("boxscore") or {}
 
-            if match["Home Score"] is not None:
-                c.write(
-                    f"{match['Home Score']:g} - "
-                    f"{match['Away Score']:g}"
-                )
-            else:
-                c.write("Score pending")
+            if boxscore.get("players"):
+                st.subheader("Player statistics")
 
-            if match["Date"]:
-                st.caption(
-                    match["Date"].strftime(
-                        "%d %b %Y • %I:%M %p Nigeria time"
+                for group in boxscore["players"]:
+
+                    st.write(
+                        group.get("team", {}).get(
+                            "displayName", "Team"
+                        )
                     )
+
+                    for stat_group in group.get("statistics", []):
+
+                        labels = stat_group.get("labels", [])
+                        athletes = stat_group.get("athletes", [])
+
+                        rows = []
+
+                        for athlete in athletes:
+
+                            player = athlete.get("athlete", {})
+
+                            values = athlete.get("stats", [])
+
+                            row = {
+                                "Player": player.get(
+                                    "displayName", "Unknown"
+                                )
+                            }
+
+                            for i, value in enumerate(values):
+
+                                if i < len(labels):
+                                    row[labels[i]] = value
+
+                            rows.append(row)
+
+                        if rows:
+                            st.dataframe(
+                                pd.DataFrame(rows),
+                                use_container_width=True
+                            )
+
+            if data.get("leaders"):
+                st.subheader("Match leaders")
+
+                for group in data["leaders"]:
+
+                    st.write(
+                        group.get("displayName", "Statistics")
+                    )
+
+                    for leader in group.get("leaders", []):
+
+                        athlete = leader.get("athlete", {})
+
+                        st.write(
+                            athlete.get("displayName", "Player"),
+                            "-",
+                            leader.get("displayValue", "")
+                        )
+
+            if data.get("plays"):
+                st.write(
+                    "Play-by-play records:",
+                    len(data["plays"])
+                )
+
+            if not boxscore and not data.get("leaders"):
+                st.info(
+                    "ESPN returned a summary, but detailed "
+                    "statistics are not available for this match."
                 )
 
 
-# =====================================================
-# INITIAL DATA AND FILTERS
-# IMPORTANT: filtered IS ALWAYS CREATED HERE
-# =====================================================
+# ---------------- STANDINGS ----------------
 
-with st.spinner("Loading sports data..."):
-    all_matches, feed_health = load_all_matches()
+@st.cache_data(ttl=900, show_spinner=False)
+def get_standings(competition):
 
-COLUMNS = [
-    "ID",
-    "Competition",
-    "Date",
-    "Home",
-    "Away",
-    "Home ID",
-    "Away ID",
-    "Home Score",
-    "Away Score",
-    "Status",
-    "Venue"
-]
+    path = COMPETITIONS[competition]["path"]
 
-df = pd.DataFrame(
-    all_matches,
-    columns=COLUMNS
+    url = f"{ESPN_V2}/{path}/standings"
+
+    try:
+        data = get_json(url)
+
+        standings = data.get("standings") or {}
+
+        entries = standings.get("entries") or []
+
+        rows = []
+
+        for entry in entries:
+
+            team = entry.get("team") or {}
+
+            stats = {}
+
+            for stat in entry.get("stats", []):
+
+                name = stat.get("name") or stat.get("abbreviation")
+
+                stats[name] = stat.get(
+                    "displayValue",
+                    stat.get("value", "")
+                )
+
+            rows.append({
+                "Team": team.get("displayName", "Unknown"),
+                "Wins": stats.get("wins", ""),
+                "Losses": stats.get("losses", ""),
+                "Played": stats.get("gamesPlayed", ""),
+                "Points": stats.get("points", ""),
+                "Goal Difference": stats.get("pointDifferential", ""),
+                "Percentage": stats.get("winPercent", "")
+            })
+
+        return rows, None
+
+    except Exception as exc:
+        return [], str(exc)
+
+
+# ---------------- DASHBOARD UI ----------------
+
+st.title("🐾 SportyClaw AI")
+
+st.caption(
+    "Sports statistics, match information and educational analysis"
 )
 
 st.sidebar.title("🐾 Navigation")
 
 page = st.sidebar.radio(
-    "Choose page",
+    "Select section",
     [
         "Dashboard",
         "Upcoming Matches",
@@ -531,6 +718,27 @@ page = st.sidebar.radio(
     ]
 )
 
+with st.spinner("Loading sports data..."):
+
+    all_matches, feed_health = load_all_matches()
+
+COLUMNS = [
+    "ID", "Competition", "Sport",
+    "Home", "Away", "Home ID", "Away ID",
+    "Home Score", "Away Score",
+    "Home Record", "Away Record",
+    "Date", "Status", "Category",
+    "Venue", "City", "Country",
+    "Round", "Source"
+]
+
+df = pd.DataFrame(
+    all_matches,
+    columns=COLUMNS
+)
+
+st.sidebar.divider()
+
 selected_competitions = st.sidebar.multiselect(
     "Competitions",
     list(COMPETITIONS.keys()),
@@ -541,844 +749,667 @@ filtered = df[
     df["Competition"].isin(selected_competitions)
 ].copy()
 
+if not filtered.empty:
 
-# =====================================================
-# COMMON MATCH DETAILS
-# =====================================================
-
-def display_match_details(match):
-    st.subheader(
-        f"{match['Home']} vs {match['Away']}"
+    filtered["_sort_date"] = pd.to_datetime(
+        filtered["Date"],
+        errors="coerce",
+        utc=True
     )
 
-    st.write(f"Competition: {match['Competition']}")
-    st.write(f"Status: {match['Status']}")
-    st.write(f"Venue: {match['Venue']}")
+    filtered = filtered.sort_values(
+        "_sort_date",
+        ascending=True
+    )
 
-    if match["Date"]:
-        st.write(
-            match["Date"].strftime(
-                "%d %B %Y, %I:%M %p Nigeria time"
-            )
+st.sidebar.caption(
+    f"Matches loaded: {len(filtered)}"
+)
+
+# ---------------- MATCH TABLE ----------------
+
+def show_matches(data):
+
+    if data.empty:
+        st.info(
+            "No matches returned for this selection."
         )
+        return
 
-    if match["Home Score"] is not None:
-        st.subheader(
-            f"{match['Home Score']:g} - "
-            f"{match['Away Score']:g}"
+    display = data.copy()
+
+    display["Kickoff (Nigeria)"] = display["Date"].apply(
+        local_time
+    )
+
+    display["Score"] = display.apply(
+        lambda row:
+        (
+            f'{int(row["Home Score"])} - '
+            f'{int(row["Away Score"])}'
         )
+        if pd.notna(row["Home Score"])
+        and pd.notna(row["Away Score"])
+        else "Not played",
+        axis=1
+    )
 
-    if st.button(
-        "Load detailed match summary",
-        key=f"detail_{match['ID']}"
-    ):
-        with st.spinner("Loading summary..."):
-            data, error = get_match_summary(
-                match["Competition"],
-                match["ID"]
-            )
-
-        if error:
-            st.warning(f"Summary unavailable: {error}")
-
-        elif data:
-            shown = False
-
-            for section in [
-                "gameInfo",
-                "boxscore",
-                "leaders",
-                "scoringPlays",
-                "statistics"
-            ]:
-                if data.get(section):
-                    st.markdown(f"#### {section.title()}")
-                    st.json(data[section])
-                    shown = True
-
-            if not shown:
-                st.info("No detailed statistics were supplied.")
-
-        else:
-            st.info("No summary returned.")
-            
-# =====================================================
-# PART 2 — MAIN PAGES AND BASKETBALL SCORE MODEL
-# =====================================================
-
-def get_standings(competition):
-    """Retrieve league standings from the ESPN API."""
-    sport, league = competition.split("/", 1)
-
-    urls = [
-        f"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/scoreboard",
-        f"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/standings"
+    display = display[
+        [
+            "Competition",
+            "Home",
+            "Away",
+            "Score",
+            "Category",
+            "Status",
+            "Kickoff (Nigeria)"
+        ]
     ]
 
-    for url in urls:
-        try:
-            data = get_json(url)
-            if not data:
-                continue
+    st.dataframe(
+        display,
+        use_container_width=True,
+        hide_index=True
+    )
 
-            standings = data.get("standings", {})
-            entries = standings.get("entries", [])
-
-            if not entries:
-                groups = standings.get("groups", [])
-                for group in groups:
-                    entries.extend(group.get("standings", {}).get("entries", []))
-
-            rows = []
-            for entry in entries:
-                team = entry.get("team", {})
-                stats = {}
-
-                for stat in entry.get("stats", []):
-                    stats[stat.get("name", "")] = stat.get("displayValue", stat.get("value", ""))
-
-                rows.append({
-                    "Team": team.get("displayName", "Unknown"),
-                    "Wins": stats.get("wins", ""),
-                    "Losses": stats.get("losses", ""),
-                    "Points": stats.get("points", ""),
-                    "Win %": stats.get("winPercent", ""),
-                    "Rank": stats.get("rank", "")
-                })
-
-            if rows:
-                return pd.DataFrame(rows)
-
-        except Exception:
-            continue
-
-    return pd.DataFrame()
-
-
-def safe_number(value):
-    try:
-        if pd.isna(value):
-            return None
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def get_team_scoring_history(team, competition, matches):
-    """Calculate scoring averages from completed matches in loaded data."""
-    records = []
-
-    for match in matches:
-        if match.get("Competition") != competition:
-            continue
-
-        if match.get("Status") != "Finished":
-            continue
-
-        home = str(match.get("Home", ""))
-        away = str(match.get("Away", ""))
-
-        home_score = safe_number(match.get("Home Score"))
-        away_score = safe_number(match.get("Away Score"))
-
-        if home_score is None or away_score is None:
-            continue
-
-        if home.lower() == team.lower():
-            records.append({
-                "Scored": home_score,
-                "Conceded": away_score
-            })
-        elif away.lower() == team.lower():
-            records.append({
-                "Scored": away_score,
-                "Conceded": home_score
-            })
-
-    return pd.DataFrame(records)
-
-
-# =====================================================
-# DASHBOARD
-# =====================================================
 
 if page == "Dashboard":
 
-    st.title("🐾 SportyClaw AI")
-    st.caption("Sports statistics and match analysis dashboard")
+    st.subheader("Sports Overview")
 
-    total_matches = len(filtered)
-    upcoming_count = len(filtered[filtered["Status"] == "Upcoming"])
-    live_count = len(filtered[filtered["Status"] == "Live"])
-    finished_count = len(filtered[filtered["Status"] == "Finished"])
+    a, b, c, d = st.columns(4)
 
-    c1, c2, c3, c4 = st.columns(4)
+    a.metric("Total Matches", len(filtered))
 
-    c1.metric("Total Matches", total_matches)
-    c2.metric("Upcoming", upcoming_count)
-    c3.metric("Live", live_count)
-    c4.metric("Finished", finished_count)
+    b.metric(
+        "Live",
+        len(filtered[filtered["Category"] == "Live"])
+    )
+
+    c.metric(
+        "Upcoming",
+        len(filtered[filtered["Category"] == "Upcoming"])
+    )
+
+    d.metric(
+        "Finished",
+        len(filtered[filtered["Category"] == "Finished"])
+    )
 
     st.divider()
 
-    st.subheader("Live Matches")
+    st.subheader("All Available Matches")
 
-    live = filtered[filtered["Status"] == "Live"]
+    show_matches(filtered)
 
-    if live.empty:
-        st.info("No live matches currently available.")
-    else:
-        show_matches(live)
+    st.divider()
 
-    st.subheader("Upcoming Matches")
-
-    upcoming = filtered[filtered["Status"] == "Upcoming"]
-
-    if upcoming.empty:
-        st.info("No upcoming matches currently available.")
-    else:
-        show_matches(upcoming.head(15))
-
-    st.subheader("Competition Overview")
+    st.subheader("Matches by Competition")
 
     if not filtered.empty:
-        overview = filtered.groupby(
-            "Competition"
-        ).size().reset_index(name="Matches")
 
-        st.dataframe(
-            overview,
-            use_container_width=True,
-            hide_index=True
+        counts = (
+            filtered.groupby("Competition")
+            .size()
+            .reset_index(name="Matches")
         )
 
-
-# =====================================================
-# UPCOMING MATCHES
-# =====================================================
+        st.bar_chart(
+            counts.set_index("Competition")
+        )
 
 elif page == "Upcoming Matches":
 
-    st.title("📅 Upcoming Matches")
+    st.subheader("Upcoming Matches")
 
     upcoming = filtered[
-        filtered["Status"] == "Upcoming"
-    ].copy()
+        filtered["Category"] == "Upcoming"
+    ]
 
-    if upcoming.empty:
-        st.info("No upcoming matches found for the selected competitions.")
-    else:
-        upcoming = upcoming.sort_values(
-            "Date",
-            ascending=True,
-            na_position="last"
-        )
-
-        st.metric("Upcoming Matches", len(upcoming))
-        show_matches(upcoming)
-
-
-# =====================================================
-# LIVE MATCHES
-# =====================================================
+    show_matches(upcoming)
 
 elif page == "Live Matches":
 
-    st.title("🔴 Live Matches")
+    st.subheader("Live Matches")
 
     live = filtered[
-        filtered["Status"] == "Live"
-    ].copy()
+        filtered["Category"] == "Live"
+    ]
 
-    if live.empty:
-        st.info("No live matches are currently available.")
-    else:
-        st.metric("Live Matches", len(live))
-        show_matches(live)
-
-
-# =====================================================
-# RESULTS
-# =====================================================
+    show_matches(live)
 
 elif page == "Results":
 
-    st.title("🏁 Completed Matches")
+    st.subheader("Completed Matches")
 
     results = filtered[
-        filtered["Status"] == "Finished"
-    ].copy()
+        filtered["Category"] == "Finished"
+    ]
 
-    if results.empty:
-        st.info("No completed matches found.")
-    else:
-        results = results.sort_values(
-            "Date",
-            ascending=False,
-            na_position="last"
-        )
-
-        st.metric("Completed Matches", len(results))
-        show_matches(results)
-
-
-# =====================================================
-# MATCH DETAILS
-# =====================================================
+    show_matches(results)
 
 elif page == "Match Details":
 
-    st.title("📋 Detailed Match Summary")
+    st.subheader("Match Details")
 
     if filtered.empty:
-        st.info("No matches available. Try selecting another competition.")
+
+        st.info("No matches available.")
+
     else:
-        options = []
 
-        for index, match in filtered.iterrows():
-            label = (
-                f"{match.get('Home', 'Home')} vs "
-                f"{match.get('Away', 'Away')} — "
-                f"{match.get('Competition', '')}"
-            )
-            options.append((label, index))
+        choices = {
+            (
+                f'{row["Competition"]}: '
+                f'{row["Home"]} vs {row["Away"]} '
+                f'({local_time(row["Date"])})'
+            ): row["ID"]
+            for _, row in filtered.iterrows()
+        }
 
-        selected_label = st.selectbox(
+        selected = st.selectbox(
             "Select a match",
-            [item[0] for item in options]
+            list(choices.keys())
         )
 
-        selected_index = dict(options)[selected_label]
-        selected_match = filtered.loc[selected_index]
+        match = next(
+            (
+                x for x in all_matches
+                if x["ID"] == choices[selected]
+            ),
+            None
+        )
 
-        display_match_details(selected_match.to_dict())
-
-        st.divider()
-
-        st.subheader("Match Information")
-
-        info1, info2 = st.columns(2)
-
-        info1.write("**Competition:**")
-        info1.write(selected_match.get("Competition", "Unavailable"))
-
-        info2.write("**Status:**")
-        info2.write(selected_match.get("Status", "Unavailable"))
-
-        info1.write("**Date:**")
-        info1.write(str(selected_match.get("Date", "Unavailable")))
-
-        info2.write("**Venue:**")
-        info2.write(selected_match.get("Venue", "Unavailable"))
-
-
-# =====================================================
-# TEAM ANALYSIS
-# =====================================================
+        if match:
+            display_match_details(match)
 
 elif page == "Team Analysis":
 
-    st.title("📊 Team Analysis")
+    st.subheader("Team Analysis")
 
     if filtered.empty:
+
         st.info("No team data available.")
+
     else:
-        teams = sorted(set(
-            filtered["Home"].dropna().astype(str).tolist()
-            + filtered["Away"].dropna().astype(str).tolist()
-        ))
+
+        teams = sorted(
+            set(filtered["Home"].tolist())
+            | set(filtered["Away"].tolist())
+        )
 
         selected_team = st.selectbox(
-            "Select a team",
+            "Choose team",
             teams
         )
 
-        team_matches = filtered[
+        team_match = filtered[
             (filtered["Home"] == selected_team)
             | (filtered["Away"] == selected_team)
         ]
 
-        st.subheader(selected_team)
+        st.write("Competition records")
 
-        st.metric("Matches in selected competitions", len(team_matches))
+        show_matches(team_match)
 
-        st.subheader("Recent Matches")
-
-        if team_matches.empty:
-            st.info("No matches found for this team.")
-        else:
-            show_matches(team_matches.tail(10))
-
-        st.subheader("Scoring Statistics")
-
-        completed = get_team_scoring_history(
-            selected_team,
-            team_matches.iloc[0]["Competition"],
-            all_matches
+        selected_comp = st.selectbox(
+            "Competition for historical analysis",
+            sorted(
+                team_match["Competition"].unique().tolist()
+            )
         )
 
-        if completed.empty:
-            st.info("Not enough completed match data to calculate scoring averages.")
-        else:
-            a, b, c = st.columns(3)
+        team_row = team_match[
+            team_match["Competition"] == selected_comp
+        ].iloc[0]
 
-            a.metric(
-                "Matches analysed",
-                len(completed)
+        team_id = (
+            team_row["Home ID"]
+            if team_row["Home"] == selected_team
+            else team_row["Away ID"]
+        )
+
+        try:
+
+            with st.spinner("Loading team history..."):
+
+                history = get_team_history(
+                    selected_comp,
+                    team_id
+                )
+
+            stats = team_history_stats(history)
+
+            if stats:
+
+                st.subheader("Recent five-game statistics")
+
+                x, y, z = st.columns(3)
+
+                x.metric(
+                    "Scoring Average",
+                    stats["Scoring Average"]
+                )
+
+                y.metric(
+                    "Conceding Average",
+                    stats["Conceding Average"]
+                )
+
+                z.metric(
+                    "Games Loaded",
+                    stats["Recent Games"]
+                )
+
+                st.dataframe(
+                    pd.DataFrame(history[:10]),
+                    use_container_width=True
+                )
+
+            else:
+                st.info(
+                    "No completed team history was returned."
+                )
+
+        except Exception as exc:
+
+            st.warning(
+                "Team history unavailable: "
+                + str(exc)[:200]
             )
-
-            b.metric(
-                "Average scored",
-                round(completed["Scored"].mean(), 2)
-            )
-
-            c.metric(
-                "Average conceded",
-                round(completed["Conceded"].mean(), 2)
-            )
-
-            st.dataframe(
-                completed.tail(10),
-                use_container_width=True,
-                hide_index=True
-            )
-
-
-# =====================================================
-# BASKETBALL SCORE MODEL
-# =====================================================
 
 elif page == "Basketball Score Model":
 
-    st.title("🏀 Basketball Score Model")
+    st.subheader("🏀 Basketball Score Model")
 
-    st.caption(
-        "An educational projection based on available completed NBA "
-        "and NCAA matches. Projections are estimates, not guaranteed scores."
-    )
-
-    basketball_competitions = [
-        competition for competition in BASKETBALL
+    basketball_matches = filtered[
+        filtered["Competition"].isin(BASKETBALL)
     ]
 
-    selected_basketball = st.selectbox(
-        "Select basketball competition",
-        basketball_competitions
-    )
+    if basketball_matches.empty:
 
-    basketball_matches = [
-        match for match in all_matches
-        if match.get("Competition") == selected_basketball
-        and match.get("Status") == "Upcoming"
-    ]
-
-    if not basketball_matches:
-        st.warning(
-            "No upcoming basketball matches are currently available "
-            "for this competition."
+        st.info(
+            "No NBA or NCAA matches are currently loaded."
         )
+
     else:
 
-        match_labels = [
-            f"{match.get('Home', 'Home')} vs {match.get('Away', 'Away')}"
-            for match in basketball_matches
-        ]
+        options = {}
 
-        selected_match_label = st.selectbox(
-            "Choose a basketball match",
-            match_labels
+        for _, row in basketball_matches.iterrows():
+
+            label = (
+                f'{row["Competition"]}: '
+                f'{row["Home"]} vs {row["Away"]}'
+            )
+
+            options[label] = row
+
+        selected_label = st.selectbox(
+            "Select basketball match",
+            list(options.keys())
         )
 
-        selected_match = basketball_matches[
-            match_labels.index(selected_match_label)
-        ]
+        selected_match = options[selected_label]
 
-        home_team = selected_match.get("Home", "")
-        away_team = selected_match.get("Away", "")
-
-        st.subheader("Selected Match")
-
-        st.write(f"**{home_team} vs {away_team}**")
-
-        home_history = get_team_scoring_history(
-            home_team,
-            selected_basketball,
-            all_matches
+        st.write(
+            "Model uses available completed team games. "
+            "It is an educational statistical estimate, "
+            "not a guaranteed result."
         )
 
-        away_history = get_team_scoring_history(
-            away_team,
-            selected_basketball,
-            all_matches
-        )
+        try:
 
-        st.divider()
+            with st.spinner("Calculating team averages..."):
 
-        if len(home_history) < 3 or len(away_history) < 3:
-
-            st.warning(
-                "Insufficient completed-match history for both teams. "
-                "At least 3 completed matches per team are required."
-            )
-
-            st.write(
-                f"{home_team}: {len(home_history)} completed matches found."
-            )
-
-            st.write(
-                f"{away_team}: {len(away_history)} completed matches found."
-            )
-
-        else:
-
-            home_scored = home_history["Scored"].mean()
-            home_conceded = home_history["Conceded"].mean()
-
-            away_scored = away_history["Scored"].mean()
-            away_conceded = away_history["Conceded"].mean()
-
-            expected_home = (
-                home_scored + away_conceded
-            ) / 2
-
-            expected_away = (
-                away_scored + home_conceded
-            ) / 2
-
-            expected_home = round(expected_home, 1)
-            expected_away = round(expected_away, 1)
-
-            expected_total = round(
-                expected_home + expected_away,
-                1
-            )
-
-            st.subheader("Projected Score")
-
-            score1, score2, score3 = st.columns(3)
-
-            score1.metric(
-                home_team,
-                expected_home
-            )
-
-            score2.metric(
-                away_team,
-                expected_away
-            )
-
-            score3.metric(
-                "Projected Total",
-                expected_total
-            )
-
-            st.info(
-                "This projection averages each team's scoring with "
-                "the opponent's average points conceded. It does not "
-                "account for every factor that can affect a game."
-            )
-
-            st.subheader("Recent Scoring Averages")
-
-            stats = pd.DataFrame({
-                "Team": [home_team, away_team],
-                "Average Points Scored": [
-                    round(home_scored, 2),
-                    round(away_scored, 2)
-                ],
-                "Average Points Conceded": [
-                    round(home_conceded, 2),
-                    round(away_conceded, 2)
-                ],
-                "Matches Analysed": [
-                    len(home_history),
-                    len(away_history)
-                ]
-            })
-
-            st.dataframe(
-                stats,
-                use_container_width=True,
-                hide_index=True
-            )
-
-            st.subheader("Recent Team Results")
-
-            left, right = st.columns(2)
-
-            with left:
-                st.write(f"**{home_team}**")
-                st.dataframe(
-                    home_history.tail(5),
-                    use_container_width=True,
-                    hide_index=True
+                home_history = get_team_history(
+                    selected_match["Competition"],
+                    selected_match["Home ID"]
                 )
 
-            with right:
-                st.write(f"**{away_team}**")
-                st.dataframe(
-                    away_history.tail(5),
-                    use_container_width=True,
-                    hide_index=True
+                away_history = get_team_history(
+                    selected_match["Competition"],
+                    selected_match["Away ID"]
                 )
-                
-# =====================================================
-# PART 3 — TABLES, STATISTICS AND FEED HEALTH
-# =====================================================
+
+            projection = calculate_projection(
+                home_history,
+                away_history
+            )
+
+            if projection:
+
+                x, y, z = st.columns(3)
+
+                x.metric(
+                    selected_match["Home"] + " estimate",
+                    projection["Home Expected"]
+                )
+
+                y.metric(
+                    selected_match["Away"] + " estimate",
+                    projection["Away Expected"]
+                )
+
+                z.metric(
+                    "Combined estimate",
+                    projection["Total Expected"]
+                )
+
+                st.write(
+                    "Home recent scoring average:",
+                    projection["Home Average"]
+                )
+
+                st.write(
+                    "Away recent scoring average:",
+                    projection["Away Average"]
+                )
+
+                st.caption(
+                    "Simple average-based model. "
+                    "Does not account for injuries, lineups, "
+                    "or every game-specific factor."
+                )
+
+            else:
+
+                st.warning(
+                    "Not enough completed games to calculate "
+                    "a reliable estimate."
+                )
+
+        except Exception as exc:
+
+            st.error(
+                "Model data error: " + str(exc)[:200]
+            )
+            
+# ---------------- LEAGUE TABLES ----------------
 
 elif page == "League Tables":
 
-    st.title("🏆 League Tables")
+    st.subheader("League Tables")
 
-    football_competitions = [
-        competition for competition in COMPETITIONS
-    ]
-
-    selected_league = st.selectbox(
-        "Select competition",
-        football_competitions
+    competition = st.selectbox(
+        "Choose competition",
+        [
+            "Premier League",
+            "La Liga",
+            "Bundesliga",
+            "Serie A",
+            "Ligue 1",
+            "NBA",
+            "NCAA Basketball",
+            "NHL"
+        ]
     )
 
-    with st.spinner("Loading league standings..."):
-        standings_df = get_standings(selected_league)
+    with st.spinner("Loading standings..."):
 
-    if standings_df.empty:
+        rows, error = get_standings(competition)
+
+    if error:
+
         st.warning(
-            "Official standings are not currently available "
-            "from this competition feed."
+            "Standings unavailable: " + error
         )
-    else:
+
+    elif rows:
+
         st.dataframe(
-            standings_df,
+            pd.DataFrame(rows),
             use_container_width=True,
             hide_index=True
         )
 
+    else:
 
-# =====================================================
-# STATISTICS
-# =====================================================
+        st.info(
+            "No standings were returned by the data provider."
+        )
+
+
+# ---------------- STATISTICS ----------------
 
 elif page == "Statistics":
 
-    st.title("📈 Sports Statistics")
+    st.subheader("Competition Statistics")
 
     if filtered.empty:
-        st.info("No statistics available for the selected competitions.")
+
+        st.info("No statistics available.")
+
     else:
 
-        finished = filtered[
-            filtered["Status"] == "Finished"
-        ].copy()
-
-        st.subheader("Competition Statistics")
-
-        a, b, c = st.columns(3)
-
-        a.metric("Matches loaded", len(filtered))
-        b.metric("Completed", len(finished))
-        c.metric(
-            "Competitions",
-            filtered["Competition"].nunique()
+        competition = st.selectbox(
+            "Choose competition",
+            sorted(filtered["Competition"].unique())
         )
 
-        if not finished.empty:
+        comp_data = filtered[
+            filtered["Competition"] == competition
+        ]
 
-            st.subheader("Score Distribution")
+        total = len(comp_data)
 
-            finished["Home Score Numeric"] = pd.to_numeric(
-                finished["Home Score"],
-                errors="coerce"
-            )
+        completed = comp_data[
+            comp_data["Category"] == "Finished"
+        ]
 
-            finished["Away Score Numeric"] = pd.to_numeric(
-                finished["Away Score"],
-                errors="coerce"
-            )
+        st.metric("Matches loaded", total)
 
-            finished["Total Score"] = (
-                finished["Home Score Numeric"]
-                + finished["Away Score Numeric"]
-            )
+        st.metric(
+            "Completed matches",
+            len(completed)
+        )
 
-            valid_scores = finished.dropna(
-                subset=["Total Score"]
-            )
+        if not completed.empty:
 
-            if not valid_scores.empty:
+            valid = completed.dropna(
+                subset=["Home Score", "Away Score"]
+            ).copy()
 
-                st.bar_chart(
-                    valid_scores.set_index("Home")["Total Score"]
+            if not valid.empty:
+
+                valid["Total Score"] = (
+                    valid["Home Score"]
+                    + valid["Away Score"]
                 )
 
                 st.metric(
                     "Average combined score",
-                    round(valid_scores["Total Score"].mean(), 2)
+                    round(valid["Total Score"].mean(), 2)
                 )
 
-            st.subheader("Completed Match Data")
+                st.subheader("Score distribution")
 
-            st.dataframe(
-                finished,
-                use_container_width=True,
-                hide_index=True
-            )
+                st.bar_chart(
+                    valid[
+                        ["Home Score", "Away Score"]
+                    ]
+                )
 
-        else:
-            st.info(
-                "Completed match scores are not available "
-                "for the selected competitions."
-            )
+                st.subheader("Highest scoring matches")
+
+                st.dataframe(
+                    valid.sort_values(
+                        "Total Score",
+                        ascending=False
+                    )[
+                        [
+                            "Home",
+                            "Away",
+                            "Home Score",
+                            "Away Score",
+                            "Total Score"
+                        ]
+                    ].head(10),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+
+                st.info(
+                    "Completed matches have no usable scores."
+                )
 
 
-# =====================================================
-# DAILY ANALYSIS
-# =====================================================
+# ---------------- DAILY ANALYSIS ----------------
 
 elif page == "Daily Analysis":
 
-    st.title("📅 Daily Sports Analysis")
+    st.subheader("Daily Match Analysis")
 
-    today = datetime.now(
-        ZoneInfo("Africa/Lagos")
-    ).date()
-
-    st.write(
-        f"Date: {today.strftime('%A, %d %B %Y')}"
+    selected_date = st.date_input(
+        "Select date",
+        value=datetime.now(
+            timezone.utc
+        ).date()
     )
 
-    if filtered.empty:
-        st.info("No matches available for analysis.")
-    else:
+    if not filtered.empty:
 
-        daily_matches = filtered.copy()
-
-        daily_matches["Parsed Date"] = pd.to_datetime(
-            daily_matches["Date"],
+        dates = pd.to_datetime(
+            filtered["Date"],
             errors="coerce",
             utc=True
         )
 
-        daily_matches = daily_matches[
-            daily_matches["Parsed Date"].dt.date == today
+        # Convert event times to Nigerian local dates.
+        nigeria_dates = dates.dt.tz_convert(
+            LAGOS
+        ).dt.date
+
+        daily = filtered[
+            nigeria_dates == selected_date
         ]
 
-        if daily_matches.empty:
+        if daily.empty:
+
             st.info(
-                "No matches dated today were returned by the selected feeds."
+                "No matches found for this Nigerian calendar date."
             )
+
         else:
 
             st.metric(
-                "Matches today",
-                len(daily_matches)
+                "Matches scheduled",
+                len(daily)
             )
 
-            st.subheader("Today's Fixtures")
+            show_matches(daily)
 
-            show_matches(daily_matches)
+    else:
 
-            st.subheader("Competition Breakdown")
-
-            breakdown = daily_matches.groupby(
-                "Competition"
-            ).size().reset_index(name="Matches")
-
-            st.dataframe(
-                breakdown,
-                use_container_width=True,
-                hide_index=True
-            )
+        st.info("No match data available.")
 
 
-# =====================================================
-# FEED HEALTH
-# =====================================================
+# ---------------- FEED HEALTH ----------------
 
 elif page == "Feed Health":
 
-    st.title("🩺 Feed Health")
+    st.subheader("📡 Data Feed Health")
 
-    st.caption(
-        "Shows whether each competition data source returned usable data."
+    st.write(
+        "These statuses describe the response received "
+        "from each ESPN competition feed."
     )
 
-    if not feed_health:
-        st.warning("No feed health information was returned.")
-    else:
+    healthy = sum(
+        1 for value in feed_health.values()
+        if value.startswith("Responded:")
+        or value.startswith("Partial:")
+    )
 
-        health_rows = []
+    a, b = st.columns(2)
 
-        for competition, details in feed_health.items():
+    a.metric(
+        "Responding feeds",
+        healthy
+    )
 
-            if isinstance(details, dict):
+    b.metric(
+        "Total feeds",
+        len(feed_health)
+    )
 
-                health_rows.append({
-                    "Competition": competition,
-                    "Status": details.get("status", "Unknown"),
-                    "Matches Returned": details.get("matches", 0),
-                    "Message": details.get("message", "")
-                })
+    health_rows = []
 
-            else:
+    for competition, status in feed_health.items():
 
-                health_rows.append({
-                    "Competition": competition,
-                    "Status": str(details),
-                    "Matches Returned": 0,
-                    "Message": ""
-                })
+        count = sum(
+            1 for match in all_matches
+            if match["Competition"] == competition
+        )
 
-        health_df = pd.DataFrame(health_rows)
+        health_rows.append({
+            "Competition": competition,
+            "Status": status,
+            "Matches loaded": count
+        })
+
+    if health_rows:
 
         st.dataframe(
-            health_df,
+            pd.DataFrame(health_rows),
             use_container_width=True,
             hide_index=True
         )
 
-        successful = health_df[
-            health_df["Status"].astype(str).str.lower().isin(
-                ["ok", "success", "working", "healthy"]
-            )
-        ]
+    st.divider()
 
-        failed = len(health_df) - len(successful)
+    st.subheader("Feed interpretation")
 
-        col1, col2 = st.columns(2)
+    st.write(
+        "- Responded: The feed returned match data or "
+        "successfully returned an empty result."
+    )
 
-        col1.metric(
-            "Healthy feeds",
-            len(successful)
+    st.write(
+        "- Partial: Some requests returned data while "
+        "other requests failed."
+    )
+
+    st.write(
+        "- Unavailable: The feed requests failed or "
+        "could not be processed."
+    )
+
+    if healthy == 0:
+
+        st.error(
+            "No feeds have returned usable data. "
+            "Check the individual feed error messages."
         )
 
-        col2.metric(
-            "Other feeds",
-            failed
+    elif healthy < len(feed_health):
+
+        st.warning(
+            "Some competition feeds need attention."
         )
 
-        st.info(
-            "A feed can respond successfully while returning no fixtures. "
-            "That does not necessarily mean the competition has no matches."
+    else:
+
+        st.success(
+            "All competition feeds responded."
         )
 
 
-# =====================================================
-# APP FOOTER
-# =====================================================
+# ---------------- FOOTER ----------------
 
 st.divider()
 
 st.caption(
-    "🐾 SportyClaw AI | Sports statistics and educational analysis"
+    "🐾 SportyClaw AI | Sports Statistics & Analysis"
 )
 
 st.caption(
-    "Data availability depends on the external competition feeds. "
-    "Missing information is not fabricated."
+    "Data source: ESPN public feeds. "
+    "Availability and coverage depend on the provider."
 )
 
 st.caption(
-    "ITF tennis is not connected because a verified data endpoint "
-    "has not yet been configured."
+    "All displayed times use Africa/Lagos (WAT)."
 )
